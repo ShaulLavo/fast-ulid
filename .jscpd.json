@@ -5,5 +5,5 @@
   "reporters": ["console"],
   "absolute": true,
   "gitignore": true,
-  "ignore": ["**/node_modules/**", "**/dist/**", "**/*.test.ts"]
+  "ignore": ["**/node_modules/**", "**/dist/**"]
 }

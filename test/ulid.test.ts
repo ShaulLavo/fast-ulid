@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'bun:test'
 import { ulid, createUlid, timestamp } from '../src'
+import { expectRollbackMonotonic, expectStrictlyIncreasing, withMockNow } from './helpers'
 
 const GET_RANDOM_VALUES_MAX_BYTES = 65_536
 
@@ -132,24 +133,7 @@ describe('ulid({ monotonic: true })', () => {
 
 	it('stays monotonic when system clock moves backwards', () => {
 		const generator = createUlid({ monotonic: true })
-		const originalNow = Date.now
-		let now = 5_000
-		Date.now = () => now
-
-		try {
-			const id1 = generator()
-			now = 4_999
-			const id2 = generator()
-			now = 4_998
-			const id3 = generator()
-
-			expect(id2 > id1).toBe(true)
-			expect(id3 > id2).toBe(true)
-			expect(id1.slice(0, 10)).toBe(id2.slice(0, 10))
-			expect(id2.slice(0, 10)).toBe(id3.slice(0, 10))
-		} finally {
-			Date.now = originalNow
-		}
+		expectRollbackMonotonic(generator, 5_000)
 	})
 
 	it('generates unique IDs (10,000)', () => {
@@ -213,19 +197,11 @@ describe('createUlid (non-monotonic, default)', () => {
 describe('createUlid({ monotonic: true })', () => {
 	it('creates an isolated monotonic generator', () => {
 		const gen = createUlid({ monotonic: true })
-		const originalNow = Date.now
-		Date.now = () => 1_700_000_000_000
-
-		try {
-			const ids: string[] = []
-			for (let i = 0; i < 100; i++) {
-				ids.push(gen())
+		withMockNow(
+			() => 1_700_000_000_000,
+			() => {
+				expectStrictlyIncreasing(gen, 100)
 			}
-			for (let i = 1; i < ids.length; i++) {
-				expect(ids[i] > ids[i - 1]).toBe(true)
-			}
-		} finally {
-			Date.now = originalNow
-		}
+		)
 	})
 })

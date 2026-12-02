@@ -111,20 +111,22 @@ Implements the [ULID spec](https://github.com/ulid/spec). The test suites cover:
 
 ## Development checks
 
-Install development dependencies with Bun, then run all checks (requires Node.js
-and Bun):
+Install development dependencies with Bun, then run all checks (requires Bun and Node.js >= 20; if running `knip` directly under Node without Bun, Node.js >= 22 is required):
 
 ```bash
 bun install
-npm run check
+bun run check
 ```
 
 Individual checks:
 
 ```bash
-npm run typecheck # Type-check source and Bun tests without emitting files
-bun test          # Source-level Bun suite
-npm run test:node # Build, then run Node regressions against the package exports
+bun run typecheck    # Type-check source and Bun tests without emitting files
+bun run lint         # Lint with oxlint (--deny-warnings)
+bun run unused:check # Unused files, exports, and dependencies with knip
+bun run dupes        # Copy-paste check with jscpd (--threshold 0)
+bun test             # Source-level Bun suite
+bun run test:node    # Build, then run Node regressions against the package exports
 ```
 
 The Node suite imports `fast-ulid` through its package export map and covers

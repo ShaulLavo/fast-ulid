@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'bun:test'
 import { ulid, createUlid, timestamp } from '../src'
+import { expectRollbackMonotonic, expectStrictlyIncreasing, withMockNow } from './helpers'
 
 /**
  * Tests against the ULID spec: https://github.com/ulid/spec
@@ -93,21 +94,12 @@ describe('ULID spec compliance', () => {
 	describe('4. Monotonicity', () => {
 		it('same-millisecond IDs are strictly increasing', () => {
 			const gen = createUlid({ monotonic: true })
-			const originalNow = Date.now
-			Date.now = () => 1_700_000_000_000
-
-			try {
-				const ids: string[] = []
-				for (let i = 0; i < 1000; i++) {
-					ids.push(gen())
+			withMockNow(
+				() => 1_700_000_000_000,
+				() => {
+					expectStrictlyIncreasing(gen, 1000)
 				}
-
-				for (let i = 1; i < ids.length; i++) {
-					expect(ids[i] > ids[i - 1]).toBe(true)
-				}
-			} finally {
-				Date.now = originalNow
-			}
+			)
 		})
 
 		it('same-ms: randomness increments by 1 in least significant position', () => {
@@ -131,21 +123,12 @@ describe('ULID spec compliance', () => {
 
 		it('carry propagates correctly on increment overflow', () => {
 			const gen = createUlid({ monotonic: true })
-			const originalNow = Date.now
-			Date.now = () => 1_700_000_000_000
-
-			try {
-				const ids: string[] = []
-				for (let i = 0; i < 500; i++) {
-					ids.push(gen())
+			withMockNow(
+				() => 1_700_000_000_000,
+				() => {
+					expectStrictlyIncreasing(gen, 500)
 				}
-
-				for (let i = 1; i < ids.length; i++) {
-					expect(ids[i] > ids[i - 1]).toBe(true)
-				}
-			} finally {
-				Date.now = originalNow
-			}
+			)
 		})
 	})
 
@@ -201,47 +184,20 @@ describe('ULID spec compliance', () => {
 
 		it('string comparison works for same-ms monotonic IDs', () => {
 			const gen = createUlid({ monotonic: true })
-			const originalNow = Date.now
-			Date.now = () => 1_700_000_000_000
-
-			try {
-				const ids: string[] = []
-				for (let i = 0; i < 100; i++) {
-					ids.push(gen())
+			withMockNow(
+				() => 1_700_000_000_000,
+				() => {
+					const ids = expectStrictlyIncreasing(gen, 100)
+					const sorted = [...ids].sort()
+					expect(sorted).toEqual(ids)
 				}
-
-				const sorted = [...ids].sort()
-				expect(sorted).toEqual(ids)
-			} finally {
-				Date.now = originalNow
-			}
+			)
 		})
 	})
 
 	describe('7. Clock rollback resilience', () => {
 		it('IDs remain monotonic when clock goes backwards', () => {
-			const gen = createUlid({ monotonic: true })
-			const originalNow = Date.now
-			let fakeTime = 1_700_000_000_000
-			Date.now = () => fakeTime
-
-			try {
-				const id1 = gen()
-
-				fakeTime = 1_699_999_999_000
-				const id2 = gen()
-
-				fakeTime = 1_699_999_998_000
-				const id3 = gen()
-
-				expect(id2 > id1).toBe(true)
-				expect(id3 > id2).toBe(true)
-
-				expect(id1.slice(0, 10)).toBe(id2.slice(0, 10))
-				expect(id2.slice(0, 10)).toBe(id3.slice(0, 10))
-			} finally {
-				Date.now = originalNow
-			}
+			expectRollbackMonotonic(createUlid({ monotonic: true }), 1_700_000_000_000)
 		})
 
 		it('resumes normal timestamps after clock catches up', () => {

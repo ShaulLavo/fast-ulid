@@ -21,8 +21,8 @@
 		"prepublishOnly": "bun run build",
 		"typecheck": "tsc --noEmit -p tsconfig.json",
 		"lint": "oxlint --deny-warnings",
-		"unused:check": "knip --no-progress --treat-config-hints-as-errors",
-		"dupes": "jscpd src scripts --threshold 0",
+		"unused:check": "bun --bun knip --no-progress --treat-config-hints-as-errors",
+		"dupes": "jscpd src test scripts --threshold 0",
 		"test:node": "bun run build && node --test scripts/test-node.mjs",
 		"check": "bun run typecheck && bun run lint && bun run unused:check && bun run dupes && bun test && bun run test:node"
 	},
