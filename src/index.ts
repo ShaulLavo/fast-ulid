@@ -105,9 +105,10 @@ function createMonotonic(): () => string {
 
 // Pair lookup: 10-bit index (5+5 bits) → 2-char Crockford Base32 string.
 // 1024 entries, built once at module load.
-const PAIR = new Array<string>(1024)
-for (let i = 0; i < 1024; i++)
-	PAIR[i] = ENCODING[(i >> 5) & 31] + ENCODING[i & 31]
+const PAIR = Array.from(
+	{ length: 1024 },
+	(_, i) => ENCODING[(i >> 5) & 31] + ENCODING[i & 31]
+)
 
 function encodeTimestampStr(t: number): string {
 	return String.fromCharCode(
