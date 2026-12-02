@@ -111,7 +111,7 @@ Implements the [ULID spec](https://github.com/ulid/spec). The test suites cover:
 
 ## Development checks
 
-Install development dependencies with Bun, then run all checks (requires Bun and Node.js >= 20; if running `knip` directly under Node without Bun, Node.js >= 22 is required):
+Install development dependencies with Bun, then run all checks (requires Bun, CI-tested on Bun 1.4.4, and Node.js `^20.19.0 || >=22.12.0` for `oxlint`/`knip` and `test:node`):
 
 ```bash
 bun install

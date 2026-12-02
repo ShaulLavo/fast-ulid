@@ -133,7 +133,7 @@ describe('ulid({ monotonic: true })', () => {
 
 	it('stays monotonic when system clock moves backwards', () => {
 		const generator = createUlid({ monotonic: true })
-		expectRollbackMonotonic(generator, 5_000)
+		expectRollbackMonotonic(generator, 5_000, 1)
 	})
 
 	it('generates unique IDs (10,000)', () => {
@@ -197,11 +197,6 @@ describe('createUlid (non-monotonic, default)', () => {
 describe('createUlid({ monotonic: true })', () => {
 	it('creates an isolated monotonic generator', () => {
 		const gen = createUlid({ monotonic: true })
-		withMockNow(
-			() => 1_700_000_000_000,
-			() => {
-				expectStrictlyIncreasing(gen, 100)
-			}
-		)
+		withMockNow(() => 1_700_000_000_000, () => expectStrictlyIncreasing(gen, 100))
 	})
 })
