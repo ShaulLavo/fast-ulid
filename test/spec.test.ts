@@ -251,7 +251,7 @@ describe('ULID spec compliance', () => {
 			Date.now = () => fakeTime
 
 			try {
-				const id1 = gen()
+				gen()
 
 				fakeTime = 1_699_999_999_000
 				const id2 = gen()

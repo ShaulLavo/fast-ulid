@@ -20,8 +20,11 @@
 		"test": "bun test",
 		"prepublishOnly": "bun run build",
 		"typecheck": "tsc --noEmit -p tsconfig.json",
-		"test:node": "npm run build && node --test scripts/test-node.mjs",
-		"check": "npm run typecheck && npm test && npm run test:node"
+		"lint": "oxlint --deny-warnings",
+		"unused:check": "knip --no-progress --treat-config-hints-as-errors",
+		"dupes": "jscpd src scripts --threshold 0",
+		"test:node": "bun run build && node --test scripts/test-node.mjs",
+		"check": "bun run typecheck && bun run lint && bun run unused:check && bun run dupes && bun test && bun run test:node"
 	},
 	"keywords": [
 		"ulid",
@@ -46,8 +49,11 @@
 		"url": "https://github.com/ShaulLavo/fast-ulid/issues"
 	},
 	"devDependencies": {
-		"typescript": "^5.7.0",
-		"bun-types": "latest"
+		"bun-types": "latest",
+		"jscpd": "5.4.2",
+		"knip": "6.41.0",
+		"oxlint": "1.88.0",
+		"typescript": "^5.7.0"
 	},
 	"engines": {
 		"node": ">=20"
