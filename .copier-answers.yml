@@ -1,0 +1,13 @@
+# Changes here will be overwritten by Copier; do not edit by hand.
+_commit: v0.1.1
+_src_path: https://github.com/ShaulLavo/standards.git
+adopt_configs_only: true
+description: Fast ULID generator. Zero dependencies.
+hooks: false
+languages:
+- ts
+name: fast-ulid
+react: false
+surface: library
+ts_runtime: bun
+visibility: public

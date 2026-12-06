@@ -47,7 +47,7 @@
     "check": "standards oxfmt --check && standards oxlint && standards suppressions && standards source && standards dupes && standards structure && standards actionlint && standards knip && standards tsc -p tsconfig.json && standards doctor && bun test && bun run build && bun run verify:package"
   },
   "devDependencies": {
-    "@shaulavo/standards": "0.1.0",
+    "@shaulavo/standards": "0.1.1",
     "@types/bun": "1.4.4",
     "typescript": "7.0.2"
   },
