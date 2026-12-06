@@ -67,7 +67,12 @@ function createFakeRepo(root: string): string {
   return script
 }
 
-function createStubNpm(binDir: string, pidFile: string, laterMarker: string): void {
+function createStubNpm(
+  binDir: string,
+  pidFile: string,
+  workerPidFile: string,
+  laterMarker: string,
+): void {
   mkdirSync(binDir, { recursive: true })
   const stub = join(binDir, 'npm')
   writeFileSync(
@@ -75,8 +80,13 @@ function createStubNpm(binDir: string, pidFile: string, laterMarker: string): vo
     `#!/usr/bin/env bash
 set -euo pipefail
 if [ "$1" = "pack" ]; then
+  sleep 30 &
+  worker=$!
+  kill -STOP "$worker"
+  echo "$worker" > ${JSON.stringify(workerPidFile)}
   echo "$$" > ${JSON.stringify(pidFile)}
-  exec sleep 30
+  trap 'exit 143' TERM
+  while true; do sleep 1; done
 fi
 echo "$*" >> ${JSON.stringify(laterMarker)}
 exit 0
@@ -86,17 +96,18 @@ exit 0
 }
 
 describe('verify-package signal cancellation', () => {
-  test('SIGTERM stops pending npm pack, skips later steps, and removes scratch', async () => {
+  test('SIGTERM stops pending npm pack and paused child workers, skips later steps, and removes scratch', async () => {
     const work = mkdtempSync(join(tmpdir(), 'fast-ulid-cancel-test-'))
     created.push(work)
     const fakeRepo = join(work, 'repo')
     const isolatedTmp = join(work, 'tmp')
     const binDir = join(work, 'bin')
     const pidFile = join(work, 'pack.pid')
+    const workerPidFile = join(work, 'worker.pid')
     const laterMarker = join(work, 'later.log')
     mkdirSync(isolatedTmp, { recursive: true })
     const script = createFakeRepo(fakeRepo)
-    createStubNpm(binDir, pidFile, laterMarker)
+    createStubNpm(binDir, pidFile, workerPidFile, laterMarker)
 
     const child = spawn('node', [script], {
       cwd: fakeRepo,
@@ -113,9 +124,12 @@ describe('verify-package signal cancellation', () => {
     })
 
     let packPid: number | undefined
+    let workerPid: number | undefined
     try {
       packPid = Number(await waitForFile(pidFile, 5000))
+      workerPid = Number(await waitForFile(workerPidFile, 5000))
       expect(Number.isSafeInteger(packPid)).toBe(true)
+      expect(Number.isSafeInteger(workerPid)).toBe(true)
 
       child.kill('SIGTERM')
       const exitCode = await Promise.race([
@@ -128,12 +142,14 @@ describe('verify-package signal cancellation', () => {
 
       expect(exitCode).toBe(143)
       expect(isAlive(packPid)).toBe(false)
+      expect(isAlive(workerPid)).toBe(false)
       expect(existsSync(laterMarker)).toBe(false)
       expect(
         readdirSync(isolatedTmp).filter((name) => name.startsWith('fast-ulid-verify-')),
       ).toEqual([])
     } finally {
       killQuietly(packPid)
+      killQuietly(workerPid)
     }
   }, 15_000)
 })

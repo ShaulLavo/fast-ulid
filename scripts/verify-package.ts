@@ -45,6 +45,18 @@ function signalProcess(child: ChildProcess, signal: NodeJS.Signals): void {
   }
 }
 
+async function waitForGroupExit(pid: number, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    try {
+      process.kill(-pid, 0)
+    } catch {
+      return
+    }
+    await new Promise((done) => setTimeout(done, 10))
+  }
+}
+
 function createRunner(): Runner {
   let active: ChildProcess | undefined
   let cancelled: NodeJS.Signals | undefined
@@ -84,7 +96,12 @@ function createRunner(): Runner {
         child.once('close', (code, signal) => {
           clear()
           if (cancelled) {
-            rejectRun(new SignalAbortError(cancelled))
+            const abortSignal = cancelled
+            // Reap any surviving process-group members (including paused workers) before scratch cleanup.
+            signalProcess(child, 'SIGKILL')
+            const pid = child.pid
+            const settled = pid === undefined ? Promise.resolve() : waitForGroupExit(pid, 1000)
+            void settled.then(() => rejectRun(new SignalAbortError(abortSignal)))
             return
           }
           if (code === 0) {
