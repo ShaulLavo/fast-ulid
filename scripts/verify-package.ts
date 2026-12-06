@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import {
   copyFileSync,
   existsSync,
@@ -14,12 +14,88 @@ import { fileURLToPath } from 'node:url'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const REQUIRED_DIST = ['dist/index.js', 'dist/index.d.ts', 'dist/index.d.ts.map']
+const KILL_GRACE_MS = 1000
 
-function runChecked(command: string, args: readonly string[], cwd: string): void {
-  const result = spawnSync(command, args, { cwd, stdio: 'inherit' })
-  if (result.error) throw result.error
-  if (result.status !== 0) {
-    throw new Error(`Command failed (${String(result.status)}): ${command} ${args.join(' ')}`)
+class SignalAbortError extends Error {
+  readonly signal: NodeJS.Signals
+
+  constructor(signal: NodeJS.Signals) {
+    super(`Cancelled by ${signal}`)
+    this.signal = signal
+  }
+}
+
+interface Runner {
+  run(command: string, args: readonly string[], cwd: string): Promise<void>
+  cancel(signal: NodeJS.Signals): void
+}
+
+function signalProcess(child: ChildProcess, signal: NodeJS.Signals): void {
+  const pid = child.pid
+  if (pid === undefined) return
+  try {
+    // Detached children lead their own process group on POSIX; signal the whole tree first.
+    process.kill(-pid, signal)
+  } catch {
+    try {
+      child.kill(signal)
+    } catch {
+      // Child already exited.
+    }
+  }
+}
+
+function createRunner(): Runner {
+  let active: ChildProcess | undefined
+  let cancelled: NodeJS.Signals | undefined
+  let killTimer: ReturnType<typeof setTimeout> | undefined
+
+  const stopActive = (signal: NodeJS.Signals): void => {
+    if (!active) return
+    const child = active
+    signalProcess(child, signal)
+    if (killTimer) clearTimeout(killTimer)
+    killTimer = setTimeout(() => signalProcess(child, 'SIGKILL'), KILL_GRACE_MS)
+    killTimer.unref()
+  }
+
+  return {
+    cancel(signal: NodeJS.Signals): void {
+      if (cancelled) return
+      cancelled = signal
+      stopActive(signal)
+    },
+    run(command: string, args: readonly string[], cwd: string): Promise<void> {
+      if (cancelled) return Promise.reject(new SignalAbortError(cancelled))
+      return new Promise((resolveRun, rejectRun) => {
+        const child = spawn(command, args, { cwd, stdio: 'inherit', detached: true })
+        active = child
+        const clear = (): void => {
+          if (active === child) active = undefined
+          if (killTimer) {
+            clearTimeout(killTimer)
+            killTimer = undefined
+          }
+        }
+        child.once('error', (error) => {
+          clear()
+          rejectRun(cancelled ? new SignalAbortError(cancelled) : error)
+        })
+        child.once('close', (code, signal) => {
+          clear()
+          if (cancelled) {
+            rejectRun(new SignalAbortError(cancelled))
+            return
+          }
+          if (code === 0) {
+            resolveRun()
+            return
+          }
+          const detail = code === null ? `signal ${String(signal)}` : String(code)
+          rejectRun(new Error(`Command failed (${detail}): ${command} ${args.join(' ')}`))
+        })
+      })
+    },
   }
 }
 
@@ -29,10 +105,10 @@ function assertBuilt(): void {
   throw new Error(`Missing build artifacts (${missing.join(', ')}). Run "bun run build" first.`)
 }
 
-function packOnce(packDir: string): string {
+async function packOnce(runner: Runner, packDir: string): Promise<string> {
   mkdirSync(packDir, { recursive: true })
   // Pack the already-built dist/ without running lifecycle scripts so no second build runs.
-  runChecked('npm', ['pack', '--ignore-scripts', '--pack-destination', packDir], REPO_ROOT)
+  await runner.run('npm', ['pack', '--ignore-scripts', '--pack-destination', packDir], REPO_ROOT)
   const tarballs = readdirSync(packDir).filter((file) => file.endsWith('.tgz'))
   if (tarballs.length !== 1 || !tarballs[0]) {
     throw new Error(`Expected one .tgz in ${packDir}, found ${tarballs.length}.`)
@@ -40,7 +116,11 @@ function packOnce(packDir: string): string {
   return join(packDir, tarballs[0])
 }
 
-function runConsumerSmoke(consumerDir: string, tarball: string): void {
+async function runConsumerSmoke(
+  runner: Runner,
+  consumerDir: string,
+  tarball: string,
+): Promise<void> {
   mkdirSync(consumerDir, { recursive: true })
   const manifest = {
     name: 'fast-ulid-consumer',
@@ -51,32 +131,35 @@ function runConsumerSmoke(consumerDir: string, tarball: string): void {
     },
   }
   writeFileSync(join(consumerDir, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`)
-  runChecked('npm', ['install', '--no-audit', '--no-fund', '--ignore-scripts'], consumerDir)
+  await runner.run('npm', ['install', '--no-audit', '--no-fund', '--ignore-scripts'], consumerDir)
   copyFileSync(join(REPO_ROOT, 'scripts/test-node.ts'), join(consumerDir, 'test-node.ts'))
-  runChecked('node', ['--test', 'test-node.ts'], consumerDir)
+  await runner.run('node', ['--test', 'test-node.ts'], consumerDir)
 }
 
-function main(): void {
+async function main(): Promise<void> {
   assertBuilt()
   const scratch = mkdtempSync(join(tmpdir(), 'fast-ulid-verify-'))
-  const cleanup = (): void => rmSync(scratch, { recursive: true, force: true })
-  const onSignal = (signal: NodeJS.Signals): void => {
-    cleanup()
-    process.exit(signal === 'SIGINT' ? 130 : 143)
-  }
-  process.once('SIGINT', onSignal)
-  process.once('SIGTERM', onSignal)
+  const runner = createRunner()
+  const onSignal = (signal: NodeJS.Signals): void => runner.cancel(signal)
+  process.on('SIGINT', onSignal)
+  process.on('SIGTERM', onSignal)
 
   try {
-    const tarball = packOnce(join(scratch, 'pack'))
+    const tarball = await packOnce(runner, join(scratch, 'pack'))
     const standardsBin = join(REPO_ROOT, 'node_modules/.bin/standards')
-    runChecked(standardsBin, ['publint', tarball], REPO_ROOT)
-    runConsumerSmoke(join(scratch, 'consumer'), tarball)
+    await runner.run(standardsBin, ['publint', tarball], REPO_ROOT)
+    await runConsumerSmoke(runner, join(scratch, 'consumer'), tarball)
+  } catch (error) {
+    if (error instanceof SignalAbortError) {
+      process.exitCode = error.signal === 'SIGINT' ? 130 : 143
+      return
+    }
+    throw error
   } finally {
     process.off('SIGINT', onSignal)
     process.off('SIGTERM', onSignal)
-    cleanup()
+    rmSync(scratch, { recursive: true, force: true })
   }
 }
 
-main()
+await main()

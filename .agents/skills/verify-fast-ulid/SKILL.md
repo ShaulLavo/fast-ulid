@@ -51,12 +51,14 @@ Read [`features/README.md`](./features/README.md) first, then follow the matchin
 For full automated packed-tarball verification (packs once with `--ignore-scripts`, runs `standards publint` on the tarball, installs the tarball into a fresh temp consumer, and runs all 20 Node regressions in `scripts/test-node.ts`):
 
 ```bash
+set -euo pipefail
 bun run verify:package 2>&1 | tee "$VERIFY_EVIDENCE/verify-package.log"
 ```
 
 For targeted manual driving of individual features against the installed tarball in `$VERIFY_TMP/consumer`:
 
 ```bash
+set -euo pipefail
 mkdir -p "$VERIFY_TMP/pack" "$VERIFY_TMP/consumer"
 npm pack --ignore-scripts --pack-destination "$VERIFY_TMP/pack" | tee "$VERIFY_EVIDENCE/pack.log"
 TARBALL="$(find "$VERIFY_TMP/pack" -maxdepth 1 -name '*.tgz' | head -n 1)"
