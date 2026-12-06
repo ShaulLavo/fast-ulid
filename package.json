@@ -40,8 +40,10 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "test": "bun test",
+    "bench": "node scripts/bench.ts",
     "prepublishOnly": "bun run build",
     "verify:package": "node scripts/verify-package.ts",
+    "verify:runtimes": "node scripts/verify-runtimes.ts",
     "check": "standards oxfmt --check && standards oxlint && standards suppressions && standards source && standards dupes && standards structure && standards actionlint && standards knip && standards tsc -p tsconfig.json && standards doctor && bun test && bun run build && bun run verify:package"
   },
   "devDependencies": {

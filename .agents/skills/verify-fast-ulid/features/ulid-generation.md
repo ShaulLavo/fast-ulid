@@ -7,7 +7,9 @@ ULID generation lets a consumer create 26-character Crockford Base32 identifiers
 - `gen-default` produces 26-char Crockford Base32 IDs with current ms timestamps via `ulid()` and `createUlid()`.
 - `gen-monotonic-order` produces strictly lexicographically increasing IDs within the same millisecond and across clock rollbacks.
 - `gen-monotonic-overflow` throws `RangeError('ULID random component overflow')` when same-ms randomness is exhausted, without busy-waiting or wrapping on retry.
+- `gen-clock-validation` throws `RangeError` on negative, fractional, non-finite, or `>= 2 ** 48` `Date.now()` values without committing unseeded state or breaking subsequent valid calls.
 - `gen-entropy-recovery` propagates `crypto.getRandomValues` errors without committing unseeded state and recovers on subsequent calls.
+- `gen-lazy-pools` allocates random pools lazily on first generation (`4,090` bytes monotonic, `16,380` bytes non-monotonic) using 10 packed bytes per 80-bit seed.
 
 ## How to get to it (user POV)
 
