@@ -22,18 +22,25 @@ afterEach(() => {
   for (const dir of created.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
+function isLiveLinuxProcess(pid: number): boolean {
+  try {
+    const status = readFileSync(`/proc/${pid}/status`, 'utf8')
+    return !/^State:\s+[ZX]\b/m.test(status)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ESRCH') return false
+    throw error
+  }
+}
+
 function isLiveNonZombie(pid: number): boolean {
+  if (process.platform === 'linux') return isLiveLinuxProcess(pid)
   try {
     process.kill(pid, 0)
+    return true
   } catch {
     return false
   }
-  const procStatus = `/proc/${pid}/status`
-  if (existsSync(procStatus)) {
-    const status = readFileSync(procStatus, 'utf8')
-    if (/^State:\s+[ZX]\b/m.test(status)) return false
-  }
-  return true
 }
 
 function killQuietly(pid: number | undefined): void {
