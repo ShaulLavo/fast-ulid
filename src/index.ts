@@ -6,14 +6,34 @@
 
 const ENCODING = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 const RANDOM_DIGITS = 16
+const RANDOM_BYTES = 10
 const MAX_DIGIT = 31
-const GET_RANDOM_VALUES_MAX_BYTES = 65_536
-const BATCH = GET_RANDOM_VALUES_MAX_BYTES / RANDOM_DIGITS
+const MAX_TIME = 281_474_976_710_655 // 2^48 - 1
+
+// Packed 10-byte seeds (80 random bits each), well under Web Crypto's 65,536-byte limit.
+// Monotonic generators only consume a seed when the millisecond advances, so a 4 KiB pool suffices.
+const MONO_POOL_BYTES = 4090 // 409 seeds
+const NON_MONO_POOL_BYTES = 16_380 // 1,638 seeds
 
 const ENC = new Uint8Array(32)
 for (let i = 0; i < 32; i++) ENC[i] = ENCODING.charCodeAt(i)
 
+// On Bun (JavaScriptCore), a single shared TextDecoder uses a native SIMD ASCII path that beats
+// 26-argument String.fromCharCode; on V8 (Node, Deno, Chromium), unrolled String.fromCharCode wins.
+const BUN_DECODER =
+  typeof (globalThis as { Bun?: unknown }).Bun === 'object' && typeof TextDecoder === 'function'
+    ? new TextDecoder()
+    : null
+
 // ── Shared internal helpers ─────────────────────────────────────────
+
+function readTimestamp(): number {
+  const t = Date.now()
+  if (t < 0 || t > MAX_TIME || !Number.isInteger(t)) {
+    throw new RangeError('ULID timestamp must be an integer between 0 and 2^48 - 1')
+  }
+  return t
+}
 
 function writeTimestamp(out: Uint8Array, t: number): void {
   out[0] = ENC[Math.floor(t / 35184372088832) & MAX_DIGIT]! // 2^45
@@ -28,28 +48,120 @@ function writeTimestamp(out: Uint8Array, t: number): void {
   out[9] = ENC[t & MAX_DIGIT]! // 2^0
 }
 
+function fromTimestampAndRandomChars(
+  out: Uint8Array,
+  c10: number,
+  c11: number,
+  c12: number,
+  c13: number,
+  c14: number,
+  c15: number,
+  c16: number,
+  c17: number,
+  c18: number,
+  c19: number,
+  c20: number,
+  c21: number,
+  c22: number,
+  c23: number,
+  c24: number,
+  c25: number,
+): string {
+  return String.fromCharCode(
+    out[0]!,
+    out[1]!,
+    out[2]!,
+    out[3]!,
+    out[4]!,
+    out[5]!,
+    out[6]!,
+    out[7]!,
+    out[8]!,
+    out[9]!,
+    c10,
+    c11,
+    c12,
+    c13,
+    c14,
+    c15,
+    c16,
+    c17,
+    c18,
+    c19,
+    c20,
+    c21,
+    c22,
+    c23,
+    c24,
+    c25,
+  )
+}
+
+function decodeOut(out: Uint8Array): string {
+  if (BUN_DECODER !== null) return BUN_DECODER.decode(out)
+  return fromTimestampAndRandomChars(
+    out,
+    out[10]!,
+    out[11]!,
+    out[12]!,
+    out[13]!,
+    out[14]!,
+    out[15]!,
+    out[16]!,
+    out[17]!,
+    out[18]!,
+    out[19]!,
+    out[20]!,
+    out[21]!,
+    out[22]!,
+    out[23]!,
+    out[24]!,
+    out[25]!,
+  )
+}
+
+/** Unpack 10 random bytes (80 bits) into 16 5-bit Crockford digits (0..31). */
+function unpackDigits(dst: Uint8Array, pool: Uint8Array, off: number): void {
+  for (let half = 0; half < 2; half++) {
+    const src = off + half * 5
+    const dstOff = half * 8
+    const b0 = pool[src]!
+    const b1 = pool[src + 1]!
+    const b2 = pool[src + 2]!
+    const b3 = pool[src + 3]!
+    const b4 = pool[src + 4]!
+    dst[dstOff] = b0 >>> 3
+    dst[dstOff + 1] = ((b0 & 7) << 2) | (b1 >>> 6)
+    dst[dstOff + 2] = (b1 >>> 1) & MAX_DIGIT
+    dst[dstOff + 3] = ((b1 & 1) << 4) | (b2 >>> 4)
+    dst[dstOff + 4] = ((b2 & 15) << 1) | (b3 >>> 7)
+    dst[dstOff + 5] = (b3 >>> 2) & MAX_DIGIT
+    dst[dstOff + 6] = ((b3 & 3) << 3) | (b4 >>> 5)
+    dst[dstOff + 7] = b4 & MAX_DIGIT
+  }
+}
+
 // ── Monotonic generator ─────────────────────────────────────────────
 
 interface MonoState {
   lastTimestamp: number
   lastRandom: Uint8Array
-  pool: Uint8Array<ArrayBuffer>
+  pool: Uint8Array<ArrayBuffer> | null
   poolPos: number
   out: Uint8Array
-  dec: TextDecoder
 }
 
 function monoSetRandom(s: MonoState): void {
-  if (s.poolPos >= BATCH) {
+  if (s.poolPos >= MONO_POOL_BYTES) {
+    s.pool ??= new Uint8Array(MONO_POOL_BYTES)
     crypto.getRandomValues(s.pool)
     s.poolPos = 0
   }
-  const off = s.poolPos * RANDOM_DIGITS
-  s.poolPos += 1
+  const off = s.poolPos
+  s.poolPos += RANDOM_BYTES
+  unpackDigits(s.lastRandom, s.pool!, off)
   for (let i = 0; i < RANDOM_DIGITS; i++) {
-    const d = s.pool[off + i]! & MAX_DIGIT
-    s.lastRandom[i] = d
-    s.out[10 + i] = ENC[d]!
+    s.out[10 + i] = ENC[s.lastRandom[i]!]!
   }
 }
 
@@ -75,14 +187,13 @@ function createMonotonic(): () => string {
   const s: MonoState = {
     lastTimestamp: -1,
     lastRandom: new Uint8Array(RANDOM_DIGITS),
-    pool: new Uint8Array(BATCH * RANDOM_DIGITS),
-    poolPos: BATCH,
+    pool: null,
+    poolPos: MONO_POOL_BYTES,
     out: new Uint8Array(26),
-    dec: new TextDecoder(),
   }
 
   return function monotonic(): string {
-    const now = Date.now()
+    const now = readTimestamp()
     const ts = now > s.lastTimestamp ? now : s.lastTimestamp
 
     if (ts > s.lastTimestamp) {
@@ -90,11 +201,11 @@ function createMonotonic(): () => string {
       monoSetRandom(s)
       writeTimestamp(s.out, ts)
       s.lastTimestamp = ts
-      return s.dec.decode(s.out)
+      return decodeOut(s.out)
     }
 
     if (monoIncrement(s)) {
-      return s.dec.decode(s.out)
+      return decodeOut(s.out)
     }
 
     throw new RangeError('ULID random component overflow')
@@ -103,57 +214,81 @@ function createMonotonic(): () => string {
 
 // ── Non-monotonic generator ─────────────────────────────────────────
 
-// Pair lookup: 10-bit index (5+5 bits) → 2-char Crockford Base32 string.
-// 1024 entries, built once at module load.
-const PAIR = Array.from({ length: 1024 }, (_, i) => ENCODING[(i >> 5) & 31]! + ENCODING[i & 31]!)
+function encodeNonMono(out: Uint8Array, pool: Uint8Array, off: number): string {
+  const b0 = pool[off]!
+  const b1 = pool[off + 1]!
+  const b2 = pool[off + 2]!
+  const b3 = pool[off + 3]!
+  const b4 = pool[off + 4]!
+  const b5 = pool[off + 5]!
+  const b6 = pool[off + 6]!
+  const b7 = pool[off + 7]!
+  const b8 = pool[off + 8]!
+  const b9 = pool[off + 9]!
 
-function encodeTimestampStr(t: number): string {
-  return String.fromCharCode(
-    ENC[Math.floor(t / 35184372088832) & MAX_DIGIT]!,
-    ENC[Math.floor(t / 1099511627776) & MAX_DIGIT]!,
-    ENC[Math.floor(t / 34359738368) & MAX_DIGIT]!,
-    ENC[Math.floor(t / 1073741824) & MAX_DIGIT]!,
-    ENC[Math.floor(t / 33554432) & MAX_DIGIT]!,
-    ENC[Math.floor(t / 1048576) & MAX_DIGIT]!,
-    ENC[Math.floor(t / 32768) & MAX_DIGIT]!,
-    ENC[Math.floor(t / 1024) & MAX_DIGIT]!,
-    ENC[Math.floor(t / 32) & MAX_DIGIT]!,
-    ENC[t & MAX_DIGIT]!,
+  if (BUN_DECODER !== null) {
+    out[10] = ENC[b0 >>> 3]!
+    out[11] = ENC[((b0 & 7) << 2) | (b1 >>> 6)]!
+    out[12] = ENC[(b1 >>> 1) & MAX_DIGIT]!
+    out[13] = ENC[((b1 & 1) << 4) | (b2 >>> 4)]!
+    out[14] = ENC[((b2 & 15) << 1) | (b3 >>> 7)]!
+    out[15] = ENC[(b3 >>> 2) & MAX_DIGIT]!
+    out[16] = ENC[((b3 & 3) << 3) | (b4 >>> 5)]!
+    out[17] = ENC[b4 & MAX_DIGIT]!
+    out[18] = ENC[b5 >>> 3]!
+    out[19] = ENC[((b5 & 7) << 2) | (b6 >>> 6)]!
+    out[20] = ENC[(b6 >>> 1) & MAX_DIGIT]!
+    out[21] = ENC[((b6 & 1) << 4) | (b7 >>> 4)]!
+    out[22] = ENC[((b7 & 15) << 1) | (b8 >>> 7)]!
+    out[23] = ENC[(b8 >>> 2) & MAX_DIGIT]!
+    out[24] = ENC[((b8 & 3) << 3) | (b9 >>> 5)]!
+    out[25] = ENC[b9 & MAX_DIGIT]!
+    return BUN_DECODER.decode(out)
+  }
+
+  return fromTimestampAndRandomChars(
+    out,
+    ENC[b0 >>> 3]!,
+    ENC[((b0 & 7) << 2) | (b1 >>> 6)]!,
+    ENC[(b1 >>> 1) & MAX_DIGIT]!,
+    ENC[((b1 & 1) << 4) | (b2 >>> 4)]!,
+    ENC[((b2 & 15) << 1) | (b3 >>> 7)]!,
+    ENC[(b3 >>> 2) & MAX_DIGIT]!,
+    ENC[((b3 & 3) << 3) | (b4 >>> 5)]!,
+    ENC[b4 & MAX_DIGIT]!,
+    ENC[b5 >>> 3]!,
+    ENC[((b5 & 7) << 2) | (b6 >>> 6)]!,
+    ENC[(b6 >>> 1) & MAX_DIGIT]!,
+    ENC[((b6 & 1) << 4) | (b7 >>> 4)]!,
+    ENC[((b7 & 15) << 1) | (b8 >>> 7)]!,
+    ENC[(b8 >>> 2) & MAX_DIGIT]!,
+    ENC[((b8 & 3) << 3) | (b9 >>> 5)]!,
+    ENC[b9 & MAX_DIGIT]!,
   )
 }
 
 function createNonMonotonic(): () => string {
-  const pool = new Uint8Array(BATCH * RANDOM_DIGITS)
-  let poolPos = BATCH
+  let pool: Uint8Array<ArrayBuffer> | null = null
+  let poolPos = NON_MONO_POOL_BYTES
   let lastT = -1
-  let tsStr = ''
+  const out = new Uint8Array(26)
 
   return function nonMonotonic(): string {
-    if (poolPos >= BATCH) {
+    const t = readTimestamp()
+    if (poolPos >= NON_MONO_POOL_BYTES) {
+      pool ??= new Uint8Array(NON_MONO_POOL_BYTES)
       crypto.getRandomValues(pool)
       poolPos = 0
     }
 
-    const t = Date.now()
     if (t !== lastT) {
       lastT = t
-      tsStr = encodeTimestampStr(t)
+      writeTimestamp(out, t)
     }
 
-    const b = poolPos * RANDOM_DIGITS
-    poolPos += 1
-
-    return (
-      tsStr +
-      PAIR[((pool[b]! & MAX_DIGIT) << 5) | (pool[b + 1]! & MAX_DIGIT)]! +
-      PAIR[((pool[b + 2]! & MAX_DIGIT) << 5) | (pool[b + 3]! & MAX_DIGIT)]! +
-      PAIR[((pool[b + 4]! & MAX_DIGIT) << 5) | (pool[b + 5]! & MAX_DIGIT)]! +
-      PAIR[((pool[b + 6]! & MAX_DIGIT) << 5) | (pool[b + 7]! & MAX_DIGIT)]! +
-      PAIR[((pool[b + 8]! & MAX_DIGIT) << 5) | (pool[b + 9]! & MAX_DIGIT)]! +
-      PAIR[((pool[b + 10]! & MAX_DIGIT) << 5) | (pool[b + 11]! & MAX_DIGIT)]! +
-      PAIR[((pool[b + 12]! & MAX_DIGIT) << 5) | (pool[b + 13]! & MAX_DIGIT)]! +
-      PAIR[((pool[b + 14]! & MAX_DIGIT) << 5) | (pool[b + 15]! & MAX_DIGIT)]!
-    )
+    const off = poolPos
+    poolPos += RANDOM_BYTES
+    return encodeNonMono(out, pool!, off)
   }
 }
 
@@ -168,12 +303,17 @@ export function createUlid(opts?: UlidOptions): () => string {
   return opts?.monotonic ? createMonotonic() : createNonMonotonic()
 }
 
-const _shared = createNonMonotonic()
-const _sharedMono = createMonotonic()
+let _shared: (() => string) | undefined
+let _sharedMono: (() => string) | undefined
 
 /** Generate a ULID. Non-monotonic by default. Pass `{ monotonic: true }` for same-ms ordering. */
 export function ulid(opts?: UlidOptions): string {
-  return opts?.monotonic ? _sharedMono() : _shared()
+  if (opts?.monotonic) {
+    _sharedMono ??= createMonotonic()
+    return _sharedMono()
+  }
+  _shared ??= createNonMonotonic()
+  return _shared()
 }
 
 // ── Timestamp decoder ───────────────────────────────────────────────

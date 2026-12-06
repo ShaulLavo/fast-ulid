@@ -141,7 +141,7 @@ describe('ULID spec compliance', () => {
       }
       Object.defineProperty(globalThis, 'crypto', {
         configurable: true,
-        value: { getRandomValues: (array: Uint8Array) => array.fill(31) },
+        value: { getRandomValues: (array: Uint8Array) => array.fill(0xff) },
       })
 
       try {

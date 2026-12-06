@@ -199,3 +199,28 @@ describe('createUlid({ monotonic: true })', () => {
     )
   })
 })
+
+describe('clock validation and lazy pools', () => {
+  it('rejects invalid clock readings in both modes and recovers on valid time', () => {
+    const badClocks = [-1, Number.NaN, Infinity, -Infinity, 0.5, 2 ** 48]
+    for (const monotonic of [false, true]) {
+      const gen = createUlid({ monotonic })
+      for (const bad of badClocks) {
+        withMockNow(
+          () => bad,
+          () => expect(gen).toThrow(RangeError),
+        )
+      }
+      const recovered = withMockNow(() => 1_700_000_000_000, gen)
+      expect(timestamp(recovered)).toBe(1_700_000_000_000)
+    }
+  })
+
+  it('does not invoke crypto.getRandomValues until a generator is called', () => {
+    const maxBytes = withBrowserCryptoLimit(() => {
+      createUlid()
+      createUlid({ monotonic: true })
+    })
+    expect(maxBytes).toBe(0)
+  })
+})

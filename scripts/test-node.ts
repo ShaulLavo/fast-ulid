@@ -6,8 +6,14 @@ import { ulid, createUlid, timestamp } from 'fast-ulid'
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 const FORMAT = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/
 const NOW = 1_700_000_000_000
-const SEEDS_PER_POOL = 4096
+const RANDOM_BYTES = 10
+const MONO_POOL_BYTES = 4090
+const NON_MONO_POOL_BYTES = 16_380
 const OVERFLOW = { name: 'RangeError', message: 'ULID random component overflow' }
+const INVALID_CLOCK = {
+  name: 'RangeError',
+  message: 'ULID timestamp must be an integer between 0 and 2^48 - 1',
+}
 
 type FillRandom = (array: Uint8Array) => Uint8Array
 
@@ -45,6 +51,49 @@ function decodeReference(value: string): bigint {
   return result
 }
 
+function encode80Bits(value: bigint): string {
+  let remaining = value
+  let out = ''
+  for (let i = 0; i < 16; i++) {
+    out = ALPHABET[Number(remaining & 31n)]! + out
+    remaining >>= 5n
+  }
+  return out
+}
+
+function pack80Bits(value: bigint): Uint8Array {
+  const bytes = new Uint8Array(RANDOM_BYTES)
+  let remaining = value
+  for (let i = RANDOM_BYTES - 1; i >= 0; i--) {
+    bytes[i] = Number(remaining & 0xffn)
+    remaining >>= 8n
+  }
+  return bytes
+}
+
+function repeatSeed(array: Uint8Array, seed: Uint8Array): Uint8Array {
+  for (let off = 0; off < array.length; off += RANDOM_BYTES) {
+    array.set(seed, off)
+  }
+  return array
+}
+
+function fillUniformDigit(array: Uint8Array, digit: number): Uint8Array {
+  let value = 0n
+  for (let i = 0; i < 16; i++) {
+    value = (value << 5n) | BigInt(digit)
+  }
+  return repeatSeed(array, pack80Bits(value))
+}
+
+function expectedPoolBytes(monotonic: boolean): number {
+  return monotonic ? MONO_POOL_BYTES : NON_MONO_POOL_BYTES
+}
+
+function seedsPerPool(monotonic: boolean): number {
+  return expectedPoolBytes(monotonic) / RANDOM_BYTES
+}
+
 // These tests replace globals synchronously and must not run concurrently.
 describe('packed package regressions', { concurrency: false }, () => {
   it('resolves fast-ulid from an installed node_modules package', () => {
@@ -64,6 +113,58 @@ describe('packed package regressions', { concurrency: false }, () => {
     for (const id of ids) {
       assert.match(id, FORMAT)
       assert.ok(timestamp(id) >= before && timestamp(id) <= after)
+    }
+  })
+
+  it('allocates random pools lazily on first generation rather than factory construction', () => {
+    let calls = 0
+    withEnvironment(
+      () => NOW,
+      (array) => {
+        calls++
+        return array.fill(0)
+      },
+      () => {
+        const before = process.memoryUsage().arrayBuffers
+        const factories: (() => string)[] = []
+        for (let i = 0; i < 1000; i++) {
+          factories.push(createUlid(), createUlid({ monotonic: true }))
+        }
+        const delta = process.memoryUsage().arrayBuffers - before
+        assert.equal(calls, 0)
+        // Only tiny per-factory state buffers exist before generation (old eager pools took 125 MiB).
+        assert.ok(delta < 1024 * 1024, `expected <1 MiB arrayBuffers delta, got ${delta}`)
+        assert.equal(factories.length, 2000)
+      },
+    )
+  })
+
+  it('packs 10 random bytes into 80 bits matching an independent reference across every bit boundary', () => {
+    const vectors: bigint[] = [
+      0n,
+      (1n << 80n) - 1n,
+      0xaa_aa_aa_aa_aa_aa_aa_aa_aa_aan,
+      0x55_55_55_55_55_55_55_55_55_55n,
+      0x01_23_45_67_89_ab_cd_ef_fe_dcn,
+    ]
+    for (let bit = 0; bit < 80; bit++) {
+      vectors.push(1n << BigInt(bit))
+    }
+
+    for (const monotonic of [false, true]) {
+      for (const vector of vectors) {
+        const seed = pack80Bits(vector)
+        withEnvironment(
+          () => NOW,
+          (array) => repeatSeed(array, seed),
+          () => {
+            const id = createUlid({ monotonic })()
+            assert.match(id, FORMAT)
+            assert.equal(id.slice(10), encode80Bits(vector))
+            assert.equal(decodeReference(id.slice(10)), vector)
+          },
+        )
+      }
     }
   })
 
@@ -117,7 +218,7 @@ describe('packed package regressions', { concurrency: false }, () => {
     for (const value of values) {
       withEnvironment(
         () => value,
-        (array) => array.fill(1),
+        (array) => fillUniformDigit(array, 1),
         () => {
           for (const monotonic of [false, true]) {
             const id = createUlid({ monotonic })()
@@ -138,15 +239,68 @@ describe('packed package regressions', { concurrency: false }, () => {
 
   for (const monotonic of [false, true]) {
     const mode = monotonic ? 'monotonic' : 'non-monotonic'
+    const poolBytes = expectedPoolBytes(monotonic)
+    const poolSeeds = seedsPerPool(monotonic)
+
+    it(`${mode}: rejects invalid initial and subsequent clock values without corrupting state`, () => {
+      const badClocks = [
+        -1,
+        -1000,
+        Number.NaN,
+        Infinity,
+        -Infinity,
+        0.5,
+        NOW + 0.25,
+        2 ** 48,
+        2 ** 50,
+      ]
+      let now = -1
+      let entropyCalls = 0
+      withEnvironment(
+        () => now,
+        (array) => {
+          entropyCalls++
+          return fillUniformDigit(array, 2)
+        },
+        () => {
+          const gen = createUlid({ monotonic })
+          for (const bad of badClocks) {
+            now = bad
+            assert.throws(gen, INVALID_CLOCK)
+          }
+          assert.equal(entropyCalls, 0)
+
+          now = NOW
+          const first = gen()
+          assert.match(first, FORMAT)
+          assert.equal(timestamp(first), NOW)
+          assert.equal(entropyCalls, 1)
+
+          for (const bad of badClocks) {
+            now = bad
+            assert.throws(gen, INVALID_CLOCK)
+          }
+
+          now = NOW
+          const second = gen()
+          assert.match(second, FORMAT)
+          assert.equal(timestamp(second), NOW)
+          if (monotonic) {
+            assert.equal(decodeReference(second.slice(10)), decodeReference(first.slice(10)) + 1n)
+          }
+        },
+      )
+    })
+
     it(`${mode}: retries initial entropy failures and recovers at the same timestamp`, () => {
       let calls = 0
       withEnvironment(
         () => NOW,
         (array) => {
           calls++
-          array.fill(31) // Even a provider that partially writes before failing is safe.
+          array.fill(0xff) // Even a provider that partially writes before failing is safe.
           if (calls <= 2) throw new Error('Entropy unavailable')
-          return array.fill(2)
+          return fillUniformDigit(array, 2)
         },
         () => {
           const gen = createUlid({ monotonic })
@@ -169,14 +323,14 @@ describe('packed package regressions', { concurrency: false }, () => {
         (array) => {
           calls++
           if (calls === 2 || calls === 3) {
-            array.fill(31)
+            array.fill(0xff)
             throw new Error('Entropy unavailable')
           }
-          return array.fill(calls)
+          return fillUniformDigit(array, calls)
         },
         () => {
           const gen = createUlid({ monotonic })
-          for (let i = 0; i < SEEDS_PER_POOL; i++) {
+          for (let i = 0; i < poolSeeds; i++) {
             assert.equal(gen().slice(10), '1'.repeat(16))
             now++
           }
@@ -197,13 +351,14 @@ describe('packed package regressions', { concurrency: false }, () => {
       withEnvironment(
         () => now,
         (array) => {
-          assert.equal(array.byteLength, 65_536)
-          return array.fill(++calls)
+          assert.equal(array.byteLength, poolBytes)
+          return fillUniformDigit(array, ++calls)
         },
         () => {
           const gen = createUlid({ monotonic })
-          for (let i = 0; i < 8200; i++) {
-            const expectedFill = Math.floor(i / SEEDS_PER_POOL) + 1
+          const total = poolSeeds * 2 + 10
+          for (let i = 0; i < total; i++) {
+            const expectedFill = Math.floor(i / poolSeeds) + 1
             const id = gen()
             assert.equal(calls, expectedFill)
             assert.equal(id.slice(10), String(expectedFill).repeat(16))
@@ -239,19 +394,20 @@ describe('packed package regressions', { concurrency: false }, () => {
   it('preserves the last committed monotonic state when a refill fails and the clock rolls back', () => {
     let now = NOW
     let calls = 0
+    const poolSeeds = seedsPerPool(true)
     withEnvironment(
       () => now,
       (array) => {
         if (++calls > 1) {
-          array.fill(31)
+          array.fill(0xff)
           throw new Error('Entropy unavailable')
         }
-        return array.fill(1)
+        return fillUniformDigit(array, 1)
       },
       () => {
         const gen = createUlid({ monotonic: true })
         let last = ''
-        for (let i = 0; i < SEEDS_PER_POOL; i++) {
+        for (let i = 0; i < poolSeeds; i++) {
           last = gen()
           now++
         }
@@ -267,13 +423,11 @@ describe('packed package regressions', { concurrency: false }, () => {
 
   it('propagates carries of every length without changing the timestamp', () => {
     for (let carry = 0; carry < 16; carry++) {
+      const trailingOnes = (1n << BigInt(carry * 5)) - 1n
+      const seed = pack80Bits(trailingOnes)
       withEnvironment(
         () => NOW,
-        (array) => {
-          array.fill(0)
-          array.fill(31, 16 - carry, 16)
-          return array
-        },
+        (array) => repeatSeed(array, seed),
         () => {
           const gen = createUlid({ monotonic: true })
           const first = gen()
@@ -295,7 +449,7 @@ describe('packed package regressions', { concurrency: false }, () => {
         if (++reads > 100) throw new Error('Unexpected clock polling')
         return now
       },
-      (array) => array.fill(31),
+      (array) => array.fill(0xff),
       () => {
         const gen = createUlid({ monotonic: true })
         const first = gen()
@@ -321,7 +475,7 @@ describe('packed package regressions', { concurrency: false }, () => {
         if (++reads > 100) throw new Error('Unexpected clock polling')
         return 2 ** 48 - 1
       },
-      (array) => array.fill(31),
+      (array) => array.fill(0xff),
       () => {
         const gen = createUlid({ monotonic: true })
         assert.equal(gen(), '7' + 'Z'.repeat(25))
