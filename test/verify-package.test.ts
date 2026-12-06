@@ -22,17 +22,22 @@ afterEach(() => {
   for (const dir of created.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-function isAlive(pid: number): boolean {
+function isLiveNonZombie(pid: number): boolean {
   try {
     process.kill(pid, 0)
-    return true
   } catch {
     return false
   }
+  const procStatus = `/proc/${pid}/status`
+  if (existsSync(procStatus)) {
+    const status = readFileSync(procStatus, 'utf8')
+    if (/^State:\s+[ZX]\b/m.test(status)) return false
+  }
+  return true
 }
 
 function killQuietly(pid: number | undefined): void {
-  if (pid === undefined || !isAlive(pid)) return
+  if (pid === undefined || !isLiveNonZombie(pid)) return
   try {
     process.kill(pid, 'SIGKILL')
   } catch {
@@ -71,6 +76,7 @@ function createStubNpm(
   binDir: string,
   pidFile: string,
   workerPidFile: string,
+  workerResumedFile: string,
   laterMarker: string,
 ): void {
   mkdirSync(binDir, { recursive: true })
@@ -80,10 +86,8 @@ function createStubNpm(
     `#!/usr/bin/env bash
 set -euo pipefail
 if [ "$1" = "pack" ]; then
-  sleep 30 &
-  worker=$!
-  kill -STOP "$worker"
-  echo "$worker" > ${JSON.stringify(workerPidFile)}
+  bash -c 'echo "$$" > "$1"; kill -STOP "$$"; echo "resumed" > "$2"' _ ${JSON.stringify(workerPidFile)} ${JSON.stringify(workerResumedFile)} &
+  while [ ! -s ${JSON.stringify(workerPidFile)} ]; do sleep 0.01; done
   echo "$$" > ${JSON.stringify(pidFile)}
   trap 'exit 143' TERM
   while true; do sleep 1; done
@@ -104,10 +108,11 @@ describe('verify-package signal cancellation', () => {
     const binDir = join(work, 'bin')
     const pidFile = join(work, 'pack.pid')
     const workerPidFile = join(work, 'worker.pid')
+    const workerResumedFile = join(work, 'worker.resumed')
     const laterMarker = join(work, 'later.log')
     mkdirSync(isolatedTmp, { recursive: true })
     const script = createFakeRepo(fakeRepo)
-    createStubNpm(binDir, pidFile, workerPidFile, laterMarker)
+    createStubNpm(binDir, pidFile, workerPidFile, workerResumedFile, laterMarker)
 
     const child = spawn('node', [script], {
       cwd: fakeRepo,
@@ -141,8 +146,16 @@ describe('verify-package signal cancellation', () => {
       ])
 
       expect(exitCode).toBe(143)
-      expect(isAlive(packPid)).toBe(false)
-      expect(isAlive(workerPid)).toBe(false)
+      // Resume the worker PID if it survived; a dead or unreaped zombie process cannot execute.
+      try {
+        process.kill(workerPid, 'SIGCONT')
+      } catch {
+        // Already reaped.
+      }
+      await Bun.sleep(150)
+      expect(existsSync(workerResumedFile)).toBe(false)
+      expect(isLiveNonZombie(packPid)).toBe(false)
+      expect(isLiveNonZombie(workerPid)).toBe(false)
       expect(existsSync(laterMarker)).toBe(false)
       expect(
         readdirSync(isolatedTmp).filter((name) => name.startsWith('fast-ulid-verify-')),
