@@ -111,27 +111,16 @@ Implements the [ULID spec](https://github.com/ulid/spec). The test suites cover:
 
 ## Development checks
 
-Install development dependencies with Bun, then run all checks (requires Bun, CI-tested on Bun 1.4.4, and Node.js `^20.19.0 || >=22.12.0` for `oxlint`/`knip` and `test:node`):
+Install development dependencies with Bun, then run all checks (requires Bun 1.4.4 and Node.js 24+):
 
 ```bash
 bun install
 bun run check
 ```
 
-Individual checks:
+`bun run check` runs the shared `@shaulavo/standards` gates (`oxfmt`, `oxlint`, `suppressions`, `source`, `dupes`, `structure`, `actionlint`, `knip`, TypeScript 7 `tsc`, and `doctor`), the Bun source tests (`bun test`), one TypeScript build (`bun run build`), and packed-tarball verification (`bun run verify:package`).
 
-```bash
-bun run typecheck    # Type-check source and Bun tests without emitting files
-bun run lint         # Lint with oxlint (--deny-warnings)
-bun run unused:check # Unused files, exports, and dependencies with knip
-bun run dupes        # Copy-paste check with jscpd (--threshold 0)
-bun test             # Source-level Bun suite
-bun run test:node    # Build, then run Node regressions against the package exports
-```
-
-The Node suite imports `fast-ulid` through its package export map and covers
-malformed timestamp inputs, entropy failures and retries, deterministic carries,
-full overflow, clock rollback, and random-pool refill boundaries.
+`bun run verify:package` packs the built `dist/` once without re-building, runs `standards publint` on that tarball, installs the tarball into an isolated temporary consumer directory, and runs the Node regression suite (`scripts/test-node.ts`) against the installed package exports. The Node suite covers malformed timestamp inputs, entropy failures and retries, deterministic carries, full overflow, clock rollback, and random-pool refill boundaries.
 
 ## Runtime support
 

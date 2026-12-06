@@ -359,9 +359,9 @@ describe('timestamp()', () => {
 /** Decode a Crockford base32 string to a number (for timestamp — up to 50 bits) */
 function decodeCrockford(str: string): number {
   let result = 0
-  for (let i = 0; i < str.length; i++) {
-    const idx = CROCKFORD_ALPHABET.indexOf(str[i])
-    if (idx === -1) throw new Error(`Invalid char: ${str[i]}`)
+  for (const ch of str) {
+    const idx = CROCKFORD_ALPHABET.indexOf(ch)
+    if (idx === -1) throw new Error(`Invalid char: ${ch}`)
     result = result * 32 + idx
   }
   return result
@@ -370,9 +370,9 @@ function decodeCrockford(str: string): number {
 /** Decode a Crockford base32 string to BigInt (for 80-bit randomness) */
 function decodeCrockfordBigInt(str: string): bigint {
   let result = 0n
-  for (let i = 0; i < str.length; i++) {
-    const idx = CROCKFORD_ALPHABET.indexOf(str[i])
-    if (idx === -1) throw new Error(`Invalid char: ${str[i]}`)
+  for (const ch of str) {
+    const idx = CROCKFORD_ALPHABET.indexOf(ch)
+    if (idx === -1) throw new Error(`Invalid char: ${ch}`)
     result = result * 32n + BigInt(idx)
   }
   return result

@@ -16,16 +16,16 @@ for (let i = 0; i < 32; i++) ENC[i] = ENCODING.charCodeAt(i)
 // ── Shared internal helpers ─────────────────────────────────────────
 
 function writeTimestamp(out: Uint8Array, t: number): void {
-  out[0] = ENC[Math.floor(t / 35184372088832) & MAX_DIGIT] // 2^45
-  out[1] = ENC[Math.floor(t / 1099511627776) & MAX_DIGIT] // 2^40
-  out[2] = ENC[Math.floor(t / 34359738368) & MAX_DIGIT] // 2^35
-  out[3] = ENC[Math.floor(t / 1073741824) & MAX_DIGIT] // 2^30
-  out[4] = ENC[Math.floor(t / 33554432) & MAX_DIGIT] // 2^25
-  out[5] = ENC[Math.floor(t / 1048576) & MAX_DIGIT] // 2^20
-  out[6] = ENC[Math.floor(t / 32768) & MAX_DIGIT] // 2^15
-  out[7] = ENC[Math.floor(t / 1024) & MAX_DIGIT] // 2^10
-  out[8] = ENC[Math.floor(t / 32) & MAX_DIGIT] // 2^5
-  out[9] = ENC[t & MAX_DIGIT] // 2^0
+  out[0] = ENC[Math.floor(t / 35184372088832) & MAX_DIGIT]! // 2^45
+  out[1] = ENC[Math.floor(t / 1099511627776) & MAX_DIGIT]! // 2^40
+  out[2] = ENC[Math.floor(t / 34359738368) & MAX_DIGIT]! // 2^35
+  out[3] = ENC[Math.floor(t / 1073741824) & MAX_DIGIT]! // 2^30
+  out[4] = ENC[Math.floor(t / 33554432) & MAX_DIGIT]! // 2^25
+  out[5] = ENC[Math.floor(t / 1048576) & MAX_DIGIT]! // 2^20
+  out[6] = ENC[Math.floor(t / 32768) & MAX_DIGIT]! // 2^15
+  out[7] = ENC[Math.floor(t / 1024) & MAX_DIGIT]! // 2^10
+  out[8] = ENC[Math.floor(t / 32) & MAX_DIGIT]! // 2^5
+  out[9] = ENC[t & MAX_DIGIT]! // 2^0
 }
 
 // ── Monotonic generator ─────────────────────────────────────────────
@@ -33,7 +33,7 @@ function writeTimestamp(out: Uint8Array, t: number): void {
 interface MonoState {
   lastTimestamp: number
   lastRandom: Uint8Array
-  pool: Uint8Array
+  pool: Uint8Array<ArrayBuffer>
   poolPos: number
   out: Uint8Array
   dec: TextDecoder
@@ -47,24 +47,24 @@ function monoSetRandom(s: MonoState): void {
   const off = s.poolPos * RANDOM_DIGITS
   s.poolPos += 1
   for (let i = 0; i < RANDOM_DIGITS; i++) {
-    const d = s.pool[off + i] & MAX_DIGIT
+    const d = s.pool[off + i]! & MAX_DIGIT
     s.lastRandom[i] = d
-    s.out[10 + i] = ENC[d]
+    s.out[10 + i] = ENC[d]!
   }
 }
 
 function monoIncrement(s: MonoState): boolean {
   for (let i = RANDOM_DIGITS - 1; i >= 0; i--) {
-    const v = s.lastRandom[i]
+    const v = s.lastRandom[i]!
     if (v === MAX_DIGIT) continue
     const next = v + 1
     s.lastRandom[i] = next
-    s.out[10 + i] = ENC[next]
+    s.out[10 + i] = ENC[next]!
     // Clear carried digits only after finding room to increment.
     // An exhausted suffix must remain exhausted on every retry.
     for (let j = i + 1; j < RANDOM_DIGITS; j++) {
       s.lastRandom[j] = 0
-      s.out[10 + j] = ENC[0]
+      s.out[10 + j] = ENC[0]!
     }
     return true
   }
@@ -105,20 +105,20 @@ function createMonotonic(): () => string {
 
 // Pair lookup: 10-bit index (5+5 bits) → 2-char Crockford Base32 string.
 // 1024 entries, built once at module load.
-const PAIR = Array.from({ length: 1024 }, (_, i) => ENCODING[(i >> 5) & 31] + ENCODING[i & 31])
+const PAIR = Array.from({ length: 1024 }, (_, i) => ENCODING[(i >> 5) & 31]! + ENCODING[i & 31]!)
 
 function encodeTimestampStr(t: number): string {
   return String.fromCharCode(
-    ENC[Math.floor(t / 35184372088832) & MAX_DIGIT],
-    ENC[Math.floor(t / 1099511627776) & MAX_DIGIT],
-    ENC[Math.floor(t / 34359738368) & MAX_DIGIT],
-    ENC[Math.floor(t / 1073741824) & MAX_DIGIT],
-    ENC[Math.floor(t / 33554432) & MAX_DIGIT],
-    ENC[Math.floor(t / 1048576) & MAX_DIGIT],
-    ENC[Math.floor(t / 32768) & MAX_DIGIT],
-    ENC[Math.floor(t / 1024) & MAX_DIGIT],
-    ENC[Math.floor(t / 32) & MAX_DIGIT],
-    ENC[t & MAX_DIGIT],
+    ENC[Math.floor(t / 35184372088832) & MAX_DIGIT]!,
+    ENC[Math.floor(t / 1099511627776) & MAX_DIGIT]!,
+    ENC[Math.floor(t / 34359738368) & MAX_DIGIT]!,
+    ENC[Math.floor(t / 1073741824) & MAX_DIGIT]!,
+    ENC[Math.floor(t / 33554432) & MAX_DIGIT]!,
+    ENC[Math.floor(t / 1048576) & MAX_DIGIT]!,
+    ENC[Math.floor(t / 32768) & MAX_DIGIT]!,
+    ENC[Math.floor(t / 1024) & MAX_DIGIT]!,
+    ENC[Math.floor(t / 32) & MAX_DIGIT]!,
+    ENC[t & MAX_DIGIT]!,
   )
 }
 
@@ -145,14 +145,14 @@ function createNonMonotonic(): () => string {
 
     return (
       tsStr +
-      PAIR[((pool[b] & MAX_DIGIT) << 5) | (pool[b + 1] & MAX_DIGIT)] +
-      PAIR[((pool[b + 2] & MAX_DIGIT) << 5) | (pool[b + 3] & MAX_DIGIT)] +
-      PAIR[((pool[b + 4] & MAX_DIGIT) << 5) | (pool[b + 5] & MAX_DIGIT)] +
-      PAIR[((pool[b + 6] & MAX_DIGIT) << 5) | (pool[b + 7] & MAX_DIGIT)] +
-      PAIR[((pool[b + 8] & MAX_DIGIT) << 5) | (pool[b + 9] & MAX_DIGIT)] +
-      PAIR[((pool[b + 10] & MAX_DIGIT) << 5) | (pool[b + 11] & MAX_DIGIT)] +
-      PAIR[((pool[b + 12] & MAX_DIGIT) << 5) | (pool[b + 13] & MAX_DIGIT)] +
-      PAIR[((pool[b + 14] & MAX_DIGIT) << 5) | (pool[b + 15] & MAX_DIGIT)]
+      PAIR[((pool[b]! & MAX_DIGIT) << 5) | (pool[b + 1]! & MAX_DIGIT)]! +
+      PAIR[((pool[b + 2]! & MAX_DIGIT) << 5) | (pool[b + 3]! & MAX_DIGIT)]! +
+      PAIR[((pool[b + 4]! & MAX_DIGIT) << 5) | (pool[b + 5]! & MAX_DIGIT)]! +
+      PAIR[((pool[b + 6]! & MAX_DIGIT) << 5) | (pool[b + 7]! & MAX_DIGIT)]! +
+      PAIR[((pool[b + 8]! & MAX_DIGIT) << 5) | (pool[b + 9]! & MAX_DIGIT)]! +
+      PAIR[((pool[b + 10]! & MAX_DIGIT) << 5) | (pool[b + 11]! & MAX_DIGIT)]! +
+      PAIR[((pool[b + 12]! & MAX_DIGIT) << 5) | (pool[b + 13]! & MAX_DIGIT)]! +
+      PAIR[((pool[b + 14]! & MAX_DIGIT) << 5) | (pool[b + 15]! & MAX_DIGIT)]!
     )
   }
 }

@@ -12,11 +12,12 @@ export function withMockNow<T>(now: () => number, run: () => T): T {
 
 export function expectStrictlyIncreasing(gen: () => string, count: number): string[] {
   const ids: string[] = []
+  let previous: string | undefined
   for (let i = 0; i < count; i++) {
-    ids.push(gen())
-  }
-  for (let i = 1; i < ids.length; i++) {
-    expect(ids[i] > ids[i - 1]).toBe(true)
+    const id = gen()
+    if (previous !== undefined) expect(id > previous).toBe(true)
+    previous = id
+    ids.push(id)
   }
   return ids
 }

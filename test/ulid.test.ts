@@ -116,13 +116,11 @@ describe('ulid({ monotonic: true })', () => {
     Date.now = () => 1_700_000_000_000
 
     try {
-      const ids: string[] = []
-      for (let i = 0; i < 300; i++) {
-        ids.push(generator())
-      }
-
-      for (let i = 1; i < ids.length; i++) {
-        expect(ids[i] > ids[i - 1]).toBe(true)
+      let previous = generator()
+      for (let i = 1; i < 300; i++) {
+        const current = generator()
+        expect(current > previous).toBe(true)
+        previous = current
       }
     } finally {
       Date.now = originalNow

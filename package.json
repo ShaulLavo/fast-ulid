@@ -22,7 +22,7 @@
   "author": "Shaul Lavo",
   "repository": {
     "type": "git",
-    "url": "https://github.com/ShaulLavo/fast-ulid.git"
+    "url": "git+https://github.com/ShaulLavo/fast-ulid.git"
   },
   "files": [
     "dist"
@@ -41,19 +41,13 @@
     "build": "tsc -p tsconfig.build.json",
     "test": "bun test",
     "prepublishOnly": "bun run build",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
-    "lint": "oxlint --deny-warnings",
-    "unused:check": "bun --bun knip --no-progress --treat-config-hints-as-errors",
-    "dupes": "jscpd src test scripts --threshold 0",
-    "test:node": "bun run build && node --test scripts/test-node.mjs",
-    "check": "bun run typecheck && bun run lint && bun run unused:check && bun run dupes && bun test && bun run test:node"
+    "verify:package": "node scripts/verify-package.ts",
+    "check": "standards oxfmt --check && standards oxlint && standards suppressions && standards source && standards dupes && standards structure && standards actionlint && standards knip && standards tsc -p tsconfig.json && standards doctor && bun test && bun run build && bun run verify:package"
   },
   "devDependencies": {
-    "bun-types": "latest",
-    "jscpd": "5.4.2",
-    "knip": "6.41.0",
-    "oxlint": "1.88.0",
-    "typescript": "^5.7.0"
+    "@shaulavo/standards": "0.1.0",
+    "@types/bun": "1.4.4",
+    "typescript": "7.0.2"
   },
   "engines": {
     "node": ">=20"

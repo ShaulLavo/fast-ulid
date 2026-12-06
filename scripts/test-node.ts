@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-// Resolve the published entry point, not the TypeScript source.
+// Resolve the installed packed entry point, never the TypeScript source.
 import { ulid, createUlid, timestamp } from 'fast-ulid'
 
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
@@ -9,7 +9,9 @@ const NOW = 1_700_000_000_000
 const SEEDS_PER_POOL = 4096
 const OVERFLOW = { name: 'RangeError', message: 'ULID random component overflow' }
 
-function withEnvironment(now, fillRandom, run) {
+type FillRandom = (array: Uint8Array) => Uint8Array
+
+function withEnvironment<T>(now: () => number, fillRandom: FillRandom | null, run: () => T): T {
   const savedNow = Date.now
   const savedCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto')
   Date.now = now
@@ -17,7 +19,7 @@ function withEnvironment(now, fillRandom, run) {
     Object.defineProperty(globalThis, 'crypto', {
       configurable: true,
       value: {
-        getRandomValues(array) {
+        getRandomValues(array: Uint8Array): Uint8Array {
           assert.ok(array.byteLength <= 65_536)
           return fillRandom(array)
         },
@@ -33,7 +35,7 @@ function withEnvironment(now, fillRandom, run) {
   }
 }
 
-function decodeReference(value) {
+function decodeReference(value: string): bigint {
   let result = 0n
   for (const char of value.toUpperCase()) {
     const digit = ALPHABET.indexOf(char)
@@ -44,7 +46,12 @@ function decodeReference(value) {
 }
 
 // These tests replace globals synchronously and must not run concurrently.
-describe('built package regressions', { concurrency: false }, () => {
+describe('packed package regressions', { concurrency: false }, () => {
+  it('resolves fast-ulid from an installed node_modules package', () => {
+    const resolved = import.meta.resolve('fast-ulid')
+    assert.match(resolved, /\/node_modules\/fast-ulid\/dist\/index\.js$/)
+  })
+
   it('imports all public exports and generates IDs using native Web Crypto', () => {
     const before = Date.now()
     const ids = [
@@ -61,8 +68,9 @@ describe('built package regressions', { concurrency: false }, () => {
   })
 
   it('rejects non-string inputs and every incorrect length around 26', () => {
-    for (const value of [null, undefined, 0, {}, [], new String('0'.repeat(26))]) {
-      assert.throws(() => timestamp(value), /Invalid ULID/)
+    const invalidInputs: unknown[] = [null, undefined, 0, {}, [], new String('0'.repeat(26))]
+    for (const value of invalidInputs) {
+      assert.throws(() => timestamp(value as string), /Invalid ULID/)
     }
     for (let length = 0; length <= 30; length++) {
       if (length !== 26) assert.throws(() => timestamp('0'.repeat(length)), /Invalid ULID/)
@@ -242,7 +250,7 @@ describe('built package regressions', { concurrency: false }, () => {
       },
       () => {
         const gen = createUlid({ monotonic: true })
-        let last
+        let last = ''
         for (let i = 0; i < SEEDS_PER_POOL; i++) {
           last = gen()
           now++
@@ -351,7 +359,7 @@ describe('built package regressions', { concurrency: false }, () => {
       null,
       () => {
         const gen = createUlid()
-        const ids = new Set()
+        const ids = new Set<string>()
         for (let i = 0; i < 10_000; i++) {
           const id = gen()
           assert.match(id, FORMAT)
