@@ -1,19 +1,9 @@
 {
-	"compilerOptions": {
-		"target": "ES2022",
-		"module": "ES2022",
-		"moduleResolution": "bundler",
-		"types": ["bun-types"],
-		"strict": true,
-		"esModuleInterop": true,
-		"skipLibCheck": true,
-		"forceConsistentCasingInFileNames": true,
-		"isolatedModules": true,
-		"declaration": true,
-		"declarationMap": true,
-		"resolveJsonModule": true,
-		"outDir": "./dist",
-		"rootDir": "."
-	},
-	"include": ["src", "test"]
+  "extends": "@shaulavo/standards/config/tsconfig/bun.json",
+  "compilerOptions": {
+    "paths": {
+      "fast-ulid": ["./src/index.ts"]
+    }
+  },
+  "include": ["src", "test", "scripts"]
 }

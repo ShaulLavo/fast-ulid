@@ -1,61 +1,55 @@
 {
-	"name": "fast-ulid",
-	"version": "1.2.3",
-	"description": "Fast ULID generator. Zero dependencies.",
-	"type": "module",
-	"main": "./dist/index.js",
-	"types": "./dist/index.d.ts",
-	"exports": {
-		".": {
-			"types": "./dist/index.d.ts",
-			"import": "./dist/index.js",
-			"default": "./dist/index.js"
-		}
-	},
-	"files": [
-		"dist"
-	],
-	"scripts": {
-		"build": "tsc -p tsconfig.build.json",
-		"test": "bun test",
-		"prepublishOnly": "bun run build",
-		"typecheck": "tsc --noEmit -p tsconfig.json",
-		"lint": "oxlint --deny-warnings",
-		"unused:check": "bun --bun knip --no-progress --treat-config-hints-as-errors",
-		"dupes": "jscpd src test scripts --threshold 0",
-		"test:node": "bun run build && node --test scripts/test-node.mjs",
-		"check": "bun run typecheck && bun run lint && bun run unused:check && bun run dupes && bun test && bun run test:node"
-	},
-	"keywords": [
-		"ulid",
-		"id",
-		"uuid",
-		"monotonic",
-		"sortable",
-		"unique",
-		"identifier",
-		"crockford",
-		"base32",
-		"fast"
-	],
-	"author": "Shaul Lavo",
-	"license": "MIT",
-	"repository": {
-		"type": "git",
-		"url": "https://github.com/ShaulLavo/fast-ulid.git"
-	},
-	"homepage": "https://github.com/ShaulLavo/fast-ulid",
-	"bugs": {
-		"url": "https://github.com/ShaulLavo/fast-ulid/issues"
-	},
-	"devDependencies": {
-		"bun-types": "latest",
-		"jscpd": "5.4.2",
-		"knip": "6.41.0",
-		"oxlint": "1.88.0",
-		"typescript": "^5.7.0"
-	},
-	"engines": {
-		"node": ">=20"
-	}
+  "name": "fast-ulid",
+  "version": "1.2.3",
+  "description": "Fast ULID generator. Zero dependencies.",
+  "keywords": [
+    "base32",
+    "crockford",
+    "fast",
+    "id",
+    "identifier",
+    "monotonic",
+    "sortable",
+    "ulid",
+    "unique",
+    "uuid"
+  ],
+  "homepage": "https://github.com/ShaulLavo/fast-ulid",
+  "bugs": {
+    "url": "https://github.com/ShaulLavo/fast-ulid/issues"
+  },
+  "license": "MIT",
+  "author": "Shaul Lavo",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ShaulLavo/fast-ulid.git"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "test": "bun test",
+    "prepublishOnly": "bun run build",
+    "verify:package": "node scripts/verify-package.ts",
+    "check": "standards oxfmt --check && standards oxlint && standards suppressions && standards source && standards dupes && standards structure && standards actionlint && standards knip && standards tsc -p tsconfig.json && standards doctor && bun test && bun run build && bun run verify:package"
+  },
+  "devDependencies": {
+    "@shaulavo/standards": "0.1.0",
+    "@types/bun": "1.4.4",
+    "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
 }
