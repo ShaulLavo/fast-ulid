@@ -5,7 +5,7 @@
     "": {
       "name": "fast-ulid",
       "devDependencies": {
-        "@shaulavo/standards": "0.1.1",
+        "@shaulavo/standards": "0.2.0",
         "@types/bun": "1.4.4",
         "typescript": "7.0.2",
       },
@@ -186,7 +186,7 @@
 
     "@publint/pack": ["@publint/pack@0.1.7", "", { "dependencies": { "tinyexec": "^1.3.0" } }, "sha512-4EDEmvxWtgsCnnVeBvtFIFZtUhPPt1+bA9JrSwU4Sa//6oKtzCSlGGXYJr44OD9aGISymbieJ4mCKHUygUDU+g=="],
 
-    "@shaulavo/standards": ["@shaulavo/standards@0.1.1", "", { "dependencies": { "@tsconfig/bun": "1.0.12", "@tsconfig/node24": "24.0.6", "jscpd": "5.4.2", "knip": "6.41.0", "oxc-parser": "0.160.0", "oxc-plugin-react-compiler": "0.2.0", "oxfmt": "0.70.0", "oxlint": "1.88.0", "publint": "0.3.25", "unknot": "0.1.2" }, "bin": { "standards": "dist/cli.js" } }, "sha512-OzHfWstvM0wu+8uOA46IwbG0qJJW14EuzcKn0zNSVnTIbcMp2yFB8SZvbWDfO7PmdhW4d9kTg2mDZBUqPTg2sw=="],
+    "@shaulavo/standards": ["@shaulavo/standards@0.2.0", "", { "dependencies": { "@tsconfig/bun": "1.0.12", "@tsconfig/node24": "24.0.6", "jscpd": "5.4.2", "knip": "6.41.0", "oxc-parser": "0.160.0", "oxc-plugin-react-compiler": "0.2.0", "oxfmt": "0.70.0", "oxlint": "1.88.0", "publint": "0.3.25" }, "bin": { "standards": "dist/cli.js" } }, "sha512-n1/fRL9AdixdZsV/ytbhW5psbr5Tyc9lo++1l/HJPwwY2Vk5A/3MPYlKhTMpVY8bULDrHQriunrhS8zx9KCBWw=="],
 
     "@tsconfig/bun": ["@tsconfig/bun@1.0.12", "", {}, "sha512-/7sosWfGyWpPtJGwQtTcq8piOWZF8Xjy57lx//8MGBdn5a03Q6qcDTcZ9Zo3Qv3Ui764mp1HZiMlL+RYU6WarA=="],
 
@@ -312,8 +312,6 @@
 
     "undici-types": ["undici-types@7.18.2", "", {}, "sha512-AsuCzffGHJybSaRrmr5eHr81mwJU3kjw6M+uprWvCXiNeN9SOGwQ3Jn8jb8m3Z6izVgknn1R0FTCEAP2QrLY/w=="],
 
-    "unknot": ["unknot@0.1.2", "", { "dependencies": { "typescript": "^5.9.3" }, "bin": { "unknot": "bin/unknot.mjs" } }, "sha512-k5oZ+L2M8y0AN6XZLVBo5SA06fEglF2C+POmd8h/rlzUV97NGTz4Ry/rgL5jA3LEj4bHJq/VrsfpAlKiU0ICDg=="],
-
     "walk-up-path": ["walk-up-path@4.0.0", "", {}, "sha512-3hu+tD8YzSLGuFYtPRb48vdhKMi0KQV5sn+uWr8+7dMEq/2G/dtLrdDinkLjqq5TIbIBjYJ4Ax/n3YiaW7QM8A=="],
 
     "yaml": ["yaml@2.9.1", "", { "bin": { "yaml": "bin.mjs" } }, "sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw=="],
@@ -321,8 +319,6 @@
     "zod": ["zod@4.6.7", "", {}, "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="],
 
     "knip/oxc-parser": ["oxc-parser@0.153.0", "", { "dependencies": { "@oxc-project/types": "^0.153.0" }, "optionalDependencies": { "@oxc-parser/binding-android-arm-eabi": "0.153.0", "@oxc-parser/binding-android-arm64": "0.153.0", "@oxc-parser/binding-darwin-arm64": "0.153.0", "@oxc-parser/binding-darwin-x64": "0.153.0", "@oxc-parser/binding-freebsd-x64": "0.153.0", "@oxc-parser/binding-linux-arm-gnueabihf": "0.153.0", "@oxc-parser/binding-linux-arm-musleabihf": "0.153.0", "@oxc-parser/binding-linux-arm64-gnu": "0.153.0", "@oxc-parser/binding-linux-arm64-musl": "0.153.0", "@oxc-parser/binding-linux-ppc64-gnu": "0.153.0", "@oxc-parser/binding-linux-riscv64-gnu": "0.153.0", "@oxc-parser/binding-linux-riscv64-musl": "0.153.0", "@oxc-parser/binding-linux-s390x-gnu": "0.153.0", "@oxc-parser/binding-linux-x64-gnu": "0.153.0", "@oxc-parser/binding-linux-x64-musl": "0.153.0", "@oxc-parser/binding-openharmony-arm64": "0.153.0", "@oxc-parser/binding-win32-arm64-msvc": "0.153.0", "@oxc-parser/binding-win32-ia32-msvc": "0.153.0", "@oxc-parser/binding-win32-x64-msvc": "0.153.0" } }, "sha512-cEnpyyV1OJRXv++SFNw0z8i+2o/cr88rVLaOYJafELDoHM5yHvCAbwGRLvxuany6SNLcbblSMUyZaGzH+quSYg=="],
-
-    "unknot/typescript": ["typescript@5.9.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw=="],
 
     "knip/oxc-parser/@oxc-parser/binding-android-arm-eabi": ["@oxc-parser/binding-android-arm-eabi@0.153.0", "", { "os": "android", "cpu": "arm" }, "sha512-BcWu25dMwMjHpaDCEidmpAi7rGg1qZoihJeUUH9bD55pVZ0z4Wa5CQgqSTo0R41H81oozisQKW3WqvAN2m77IQ=="],
 
