@@ -143,36 +143,48 @@ function measureTimestamp(mod: UlidModule): Timing {
   return measureRounds('timestamp() decode', run, decodeOps)
 }
 
+const MEMORY_PROBE_BYTES = 1024 * 1024
+
 function arrayBuffersBytes(): number | null {
   if (typeof process === 'undefined' || typeof process.memoryUsage !== 'function') return null
   return process.memoryUsage().arrayBuffers
 }
 
-function measureFactories(mod: UlidModule): Record<string, number | null> {
+function calibrateArrayBuffersCounter(): Uint8Array | null {
+  const before = arrayBuffersBytes()
+  if (before === null) return null
+  const probe = new Uint8Array(MEMORY_PROBE_BYTES)
+  probe[0] = 1
+  const after = arrayBuffersBytes()
+  sink ^= probe[0]!
+  if (after === null || after - before < MEMORY_PROBE_BYTES) return null
+  return probe
+}
+
+function measureFactories(mod: UlidModule): Record<string, number> {
   const count = 1000
-  const beforeUnused = arrayBuffersBytes()
+  const beforeUnused = arrayBuffersBytes()!
   const unused: (() => string)[] = []
   for (let i = 0; i < count; i++) unused.push(mod.createUlid())
-  const unusedDelta = beforeUnused === null ? null : arrayBuffersBytes()! - beforeUnused
+  const unusedDelta = arrayBuffersBytes()! - beforeUnused
 
-  const beforeActiveMono = arrayBuffersBytes()
+  const beforeActiveMono = arrayBuffersBytes()!
   const activeMono: (() => string)[] = []
   for (let i = 0; i < count; i++) {
     const gen = mod.createUlid({ monotonic: true })
     sink ^= gen().charCodeAt(0)
     activeMono.push(gen)
   }
-  const activeMonoDelta = beforeActiveMono === null ? null : arrayBuffersBytes()! - beforeActiveMono
+  const activeMonoDelta = arrayBuffersBytes()! - beforeActiveMono
 
-  const beforeActiveNonMono = arrayBuffersBytes()
+  const beforeActiveNonMono = arrayBuffersBytes()!
   const activeNonMono: (() => string)[] = []
   for (let i = 0; i < count; i++) {
     const gen = mod.createUlid()
     sink ^= gen().charCodeAt(0)
     activeNonMono.push(gen)
   }
-  const activeNonMonoDelta =
-    beforeActiveNonMono === null ? null : arrayBuffersBytes()! - beforeActiveNonMono
+  const activeNonMonoDelta = arrayBuffersBytes()! - beforeActiveNonMono
 
   void unused.length
   void activeMono.length
@@ -193,8 +205,9 @@ async function main(): Promise<void> {
   }
   const mod = (await import(pathToFileURL(modulePath).href)) as UlidModule
   const cpuModel = cpus()[0]?.model ?? 'unknown'
+  const runtime = runtimeInfo()
 
-  console.log(`fast-ulid@${packageVersion()} benchmark (${runtimeInfo()})`)
+  console.log(`fast-ulid@${packageVersion()} benchmark (${runtime})`)
   console.log(`CPU: ${cpuModel} | ${process.platform}/${process.arch}`)
   console.log(`Config: warmup=${WARMUP}, ops=${COUNT}, rounds=${ROUNDS}\n`)
 
@@ -206,9 +219,16 @@ async function main(): Promise<void> {
     console.log(`${row.label.padEnd(46)} median=${med} ns  (min=${min}, max=${max})`)
   }
 
-  const mem = measureFactories(mod)
   console.log('\nMemory (arrayBuffers delta for 1,000 factories):')
-  console.log(JSON.stringify(mem, null, 2))
+  const probe = calibrateArrayBuffersCounter()
+  if (probe === null) {
+    console.log(
+      `unavailable (process.memoryUsage().arrayBuffers does not report Uint8Array allocations on ${runtime})`,
+    )
+  } else {
+    console.log(JSON.stringify(measureFactories(mod), null, 2))
+    sink ^= probe[0]!
+  }
   if (sink === Number.MIN_SAFE_INTEGER) console.log(sink)
 }
 

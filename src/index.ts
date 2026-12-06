@@ -18,12 +18,38 @@ const NON_MONO_POOL_BYTES = 16_380 // 1,638 seeds
 const ENC = new Uint8Array(32)
 for (let i = 0; i < 32; i++) ENC[i] = ENCODING.charCodeAt(i)
 
-// On Bun (JavaScriptCore), a single shared TextDecoder uses a native SIMD ASCII path that beats
-// 26-argument String.fromCharCode; on V8 (Node, Deno, Chromium), unrolled String.fromCharCode wins.
-const BUN_DECODER =
-  typeof (globalThis as { Bun?: unknown }).Bun === 'object' && typeof TextDecoder === 'function'
-    ? new TextDecoder()
-    : null
+interface BunLatin1Buffer extends Uint8Array {
+  latin1Slice(start: number, end: number): string
+}
+
+interface BunBufferCtor {
+  new (...args: never[]): BunLatin1Buffer
+  from(buf: ArrayBuffer): BunLatin1Buffer
+  prototype?: { latin1Slice?: unknown }
+}
+
+// On Bun (JavaScriptCore), Buffer.prototype.latin1Slice decodes a 26-byte ASCII buffer directly
+// to a flat JSC string without TextDecoder or 26-arg String.fromCharCode overhead; on V8 (Node,
+// Deno, Chromium), unrolled String.fromCharCode wins.
+function detectBunBuffer(): BunBufferCtor | null {
+  const bun: unknown = Reflect.get(globalThis, 'Bun')
+  const buffer: unknown = Reflect.get(globalThis, 'Buffer')
+  if (typeof bun !== 'object' || bun === null || typeof buffer !== 'function') return null
+  const bufferCtor = buffer as Partial<BunBufferCtor>
+  if (typeof bufferCtor.from !== 'function') return null
+  if (typeof bufferCtor.prototype?.latin1Slice !== 'function') return null
+  return bufferCtor as BunBufferCtor
+}
+
+const BUN_BUFFER = detectBunBuffer()
+const BUN_PAIR16 = BUN_BUFFER !== null ? new Uint16Array(1024) : null
+if (BUN_PAIR16 !== null) {
+  const pairBytes = new Uint8Array(BUN_PAIR16.buffer)
+  for (let i = 0; i < 1024; i++) {
+    pairBytes[i * 2] = ENC[i >>> 5]!
+    pairBytes[i * 2 + 1] = ENC[i & MAX_DIGIT]!
+  }
+}
 
 // ── Shared internal helpers ─────────────────────────────────────────
 
@@ -98,7 +124,7 @@ function fromTimestampAndRandomChars(
 }
 
 function decodeOut(out: Uint8Array): string {
-  if (BUN_DECODER !== null) return BUN_DECODER.decode(out)
+  if (BUN_BUFFER !== null) return (out as BunLatin1Buffer).latin1Slice(0, 26)
   return fromTimestampAndRandomChars(
     out,
     out[10]!,
@@ -189,7 +215,7 @@ function createMonotonic(): () => string {
     lastRandom: new Uint8Array(RANDOM_DIGITS),
     pool: null,
     poolPos: MONO_POOL_BYTES,
-    out: new Uint8Array(26),
+    out: BUN_BUFFER !== null ? BUN_BUFFER.from(new ArrayBuffer(26)) : new Uint8Array(26),
   }
 
   return function monotonic(): string {
@@ -214,7 +240,66 @@ function createMonotonic(): () => string {
 
 // ── Non-monotonic generator ─────────────────────────────────────────
 
-function encodeNonMono(out: Uint8Array, pool: Uint8Array, off: number): string {
+let sharedBunOut: BunLatin1Buffer | null = null
+let sharedBunOut16: Uint16Array | null = null
+let sharedBunLastT = -1
+
+function writePairHalf(
+  out16: Uint16Array,
+  pair16: Uint16Array,
+  pool: Uint8Array,
+  src: number,
+  dst: number,
+): void {
+  const b0 = pool[src]!
+  const b1 = pool[src + 1]!
+  const b2 = pool[src + 2]!
+  const b3 = pool[src + 3]!
+  const b4 = pool[src + 4]!
+  out16[dst] = pair16[(b0 << 2) | (b1 >>> 6)]!
+  out16[dst + 1] = pair16[((b1 & 63) << 4) | (b2 >>> 4)]!
+  out16[dst + 2] = pair16[((b2 & 15) << 6) | (b3 >>> 2)]!
+  out16[dst + 3] = pair16[((b3 & 3) << 8) | b4]!
+}
+
+function encodeNonMonoBun(
+  out: BunLatin1Buffer,
+  out16: Uint16Array,
+  pair16: Uint16Array,
+  pool: Uint8Array,
+  off: number,
+): string {
+  writePairHalf(out16, pair16, pool, off, 5)
+  writePairHalf(out16, pair16, pool, off + 5, 9)
+  return out.latin1Slice(0, 26)
+}
+
+function createNonMonotonicBun(pair16: Uint16Array): () => string {
+  let pool: Uint8Array<ArrayBuffer> | null = null
+  let poolPos = NON_MONO_POOL_BYTES
+  sharedBunOut ??= BUN_BUFFER!.from(new ArrayBuffer(26))
+  sharedBunOut16 ??= new Uint16Array(sharedBunOut.buffer, 0, 13)
+  const out = sharedBunOut
+  const out16 = sharedBunOut16
+
+  return function nonMonotonicBun(): string {
+    const t = readTimestamp()
+    if (poolPos >= NON_MONO_POOL_BYTES) {
+      pool ??= new Uint8Array(NON_MONO_POOL_BYTES)
+      crypto.getRandomValues(pool)
+      poolPos = 0
+    }
+    if (t !== sharedBunLastT) {
+      sharedBunLastT = t
+      writeTimestamp(out, t)
+    }
+    const off = poolPos
+    poolPos += RANDOM_BYTES
+    return encodeNonMonoBun(out, out16, pair16, pool!, off)
+  }
+}
+
+function encodeNonMonoChars(out: Uint8Array, pool: Uint8Array, off: number): string {
   const b0 = pool[off]!
   const b1 = pool[off + 1]!
   const b2 = pool[off + 2]!
@@ -225,27 +310,6 @@ function encodeNonMono(out: Uint8Array, pool: Uint8Array, off: number): string {
   const b7 = pool[off + 7]!
   const b8 = pool[off + 8]!
   const b9 = pool[off + 9]!
-
-  if (BUN_DECODER !== null) {
-    out[10] = ENC[b0 >>> 3]!
-    out[11] = ENC[((b0 & 7) << 2) | (b1 >>> 6)]!
-    out[12] = ENC[(b1 >>> 1) & MAX_DIGIT]!
-    out[13] = ENC[((b1 & 1) << 4) | (b2 >>> 4)]!
-    out[14] = ENC[((b2 & 15) << 1) | (b3 >>> 7)]!
-    out[15] = ENC[(b3 >>> 2) & MAX_DIGIT]!
-    out[16] = ENC[((b3 & 3) << 3) | (b4 >>> 5)]!
-    out[17] = ENC[b4 & MAX_DIGIT]!
-    out[18] = ENC[b5 >>> 3]!
-    out[19] = ENC[((b5 & 7) << 2) | (b6 >>> 6)]!
-    out[20] = ENC[(b6 >>> 1) & MAX_DIGIT]!
-    out[21] = ENC[((b6 & 1) << 4) | (b7 >>> 4)]!
-    out[22] = ENC[((b7 & 15) << 1) | (b8 >>> 7)]!
-    out[23] = ENC[(b8 >>> 2) & MAX_DIGIT]!
-    out[24] = ENC[((b8 & 3) << 3) | (b9 >>> 5)]!
-    out[25] = ENC[b9 & MAX_DIGIT]!
-    return BUN_DECODER.decode(out)
-  }
-
   return fromTimestampAndRandomChars(
     out,
     ENC[b0 >>> 3]!,
@@ -268,6 +332,8 @@ function encodeNonMono(out: Uint8Array, pool: Uint8Array, off: number): string {
 }
 
 function createNonMonotonic(): () => string {
+  if (BUN_PAIR16 !== null) return createNonMonotonicBun(BUN_PAIR16)
+
   let pool: Uint8Array<ArrayBuffer> | null = null
   let poolPos = NON_MONO_POOL_BYTES
   let lastT = -1
@@ -288,7 +354,7 @@ function createNonMonotonic(): () => string {
 
     const off = poolPos
     poolPos += RANDOM_BYTES
-    return encodeNonMono(out, pool!, off)
+    return encodeNonMonoChars(out, pool!, off)
   }
 }
 

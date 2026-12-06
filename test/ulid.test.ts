@@ -200,6 +200,36 @@ describe('createUlid({ monotonic: true })', () => {
   })
 })
 
+function encodeBitPattern(value: bigint): { seed: Uint8Array; expected: string } {
+  const alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+  const seed = new Uint8Array(10)
+  for (let i = 9, rem = value; i >= 0; i--, rem >>= 8n) seed[i] = Number(rem & 0xffn)
+  let expected = ''
+  for (let i = 0, rem = value; i < 16; i++, rem >>= 5n) {
+    expected = alphabet[Number(rem & 31n)]! + expected
+  }
+  return { seed, expected }
+}
+
+function withSeededCrypto(seed: Uint8Array, run: () => void): void {
+  const origCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto')
+  Object.defineProperty(globalThis, 'crypto', {
+    configurable: true,
+    value: {
+      getRandomValues(buf: Uint8Array): Uint8Array {
+        for (let off = 0; off < buf.length; off += 10) buf.set(seed, off)
+        return buf
+      },
+    },
+  })
+  try {
+    run()
+  } finally {
+    if (origCrypto) Object.defineProperty(globalThis, 'crypto', origCrypto)
+    else Reflect.deleteProperty(globalThis, 'crypto')
+  }
+}
+
 describe('clock validation and lazy pools', () => {
   it('rejects invalid clock readings in both modes and recovers on valid time', () => {
     const badClocks = [-1, Number.NaN, Infinity, -Infinity, 0.5, 2 ** 48]
@@ -222,5 +252,18 @@ describe('clock validation and lazy pools', () => {
       createUlid({ monotonic: true })
     })
     expect(maxBytes).toBe(0)
+  })
+
+  it('packs 10 random bytes into 80 bits across every bit boundary in both modes', () => {
+    const patterns: bigint[] = [0n, (1n << 80n) - 1n, 0xaa_aa_aa_aa_aa_aa_aa_aa_aa_aan]
+    for (let bit = 0; bit < 80; bit++) patterns.push(1n << BigInt(bit))
+
+    for (const value of patterns) {
+      const { seed, expected } = encodeBitPattern(value)
+      withSeededCrypto(seed, () => {
+        expect(createUlid()().slice(10)).toBe(expected)
+        expect(createUlid({ monotonic: true })().slice(10)).toBe(expected)
+      })
+    }
   })
 })

@@ -21,13 +21,15 @@ Reproducible measurements via `bun run build && bun run bench` (`node scripts/be
 
 | Workload                          | Node v26.14.0 | Bun 1.4.4 | Deno 2.9.8 |
 | --------------------------------- | ------------: | --------: | ---------: |
-| Non-monotonic (consume last char) |       56.1 ns |   57.3 ns |    54.9 ns |
-| Monotonic (consume last char)     |       48.2 ns |   51.9 ns |    46.1 ns |
-| Non-monotonic (`JSON.stringify`)  |       76.1 ns |   81.6 ns |    78.7 ns |
-| Monotonic (`JSON.stringify`)      |       71.8 ns |   69.4 ns |    69.0 ns |
-| `timestamp()` decode              |       12.7 ns |    3.4 ns |    12.4 ns |
+| Non-monotonic (consume last char) |       57.4 ns |   40.0 ns |    54.6 ns |
+| Monotonic (consume last char)     |       50.7 ns |   36.3 ns |    48.4 ns |
+| Non-monotonic (`retain-1k`)       |       59.7 ns |   41.6 ns |    58.7 ns |
+| Monotonic (`retain-1k`)           |       52.3 ns |   37.3 ns |    50.9 ns |
+| Non-monotonic (`JSON.stringify`)  |       78.3 ns |   64.3 ns |    78.4 ns |
+| Monotonic (`JSON.stringify`)      |       70.7 ns |   54.7 ns |    69.8 ns |
+| `timestamp()` decode              |       13.0 ns |    0.4 ns |    12.8 ns |
 
-Memory delta for 1,000 `createUlid()` factories on Node v26.14.0 (`process.memoryUsage().arrayBuffers`): **0 bytes** unused, **4.09 MB** active monotonic (`4,090`-byte lazy pool each), **16.2 MB** active non-monotonic (`16,380`-byte lazy pool each).
+Memory delta for 1,000 `createUlid()` factories on Node v26.14.0 (`process.memoryUsage().arrayBuffers`): **0 bytes** unused, **4.09 MB** active monotonic (`4,090`-byte lazy pool each), **16.38 MB** active non-monotonic (`16,380`-byte lazy pool each). `scripts/bench.ts` calibrates `arrayBuffers` with a 1 MiB `Uint8Array` probe before measuring and reports `unavailable` on runtimes (such as Bun 1.4.4 and Deno 2.9.8) where that counter does not track `Uint8Array` allocations.
 
 ## Usage
 
@@ -91,7 +93,7 @@ length and first 10 characters, but does not validate the 16-character random su
 
 - **Packed 80-bit entropy batches** — 10 random bytes per ID (1,638 non-monotonic IDs or 409 monotonic ms transitions per `crypto.getRandomValues` refill), 37.5% less CSPRNG consumption and well under Web Crypto's 65,536-byte limit
 - **Lazy random pools** — zero pool allocation on module import or unused factory construction
-- **Flat ASCII string emission** — unrolled `String.fromCharCode` on V8 (Node, Deno, browsers) and a single shared `TextDecoder` on Bun, avoiding concatenated rope strings
+- **Flat ASCII string emission:** unrolled `String.fromCharCode` on V8 (Node, Deno, browsers) and `Buffer.prototype.latin1Slice` with a 2 KiB `Uint16Array` pair table on Bun, avoiding concatenated rope strings and `TextDecoder` overhead
 - **Timestamp caching** — skips re-encoding when ms hasn't changed
 - **Monotonic increment** — same-ms IDs bump a counter instead of regenerating randomness
 - **Reused byte buffers**: no per-call byte-buffer allocation; returned strings are still allocated

@@ -7,6 +7,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const DIST_ENTRY = join(REPO_ROOT, 'dist/index.js')
+const BROWSER_OK_RE = /^BROWSER_OK:[0-7][0-9A-HJKMNP-TV-Z]{25}(?:,[0-7][0-9A-HJKMNP-TV-Z]{25}){3}$/
+
+function readRenderedBrowserResult(dom: string): string | null {
+  const withoutScripts = dom.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+  const match = /<pre\b[^>]*\bid=["']out["'][^>]*>([\s\S]*?)<\/pre>/i.exec(withoutScripts)
+  return match ? match[1]!.trim() : null
+}
 
 function execAsync(
   command: string,
@@ -127,8 +134,16 @@ async function runBrowserCheck(chromiumBin: string): Promise<void> {
       ['--headless=new', '--disable-gpu', '--no-sandbox', '--dump-dom', url],
       20_000,
     )
-    if (res.status !== 0 || !res.stdout.includes('BROWSER_OK:')) {
-      throw new Error(`Chromium verification failed:\n${res.stdout}\n${res.stderr}`)
+    const rendered = readRenderedBrowserResult(res.stdout)
+    if (
+      res.status !== 0 ||
+      rendered === null ||
+      rendered.includes('BROWSER_FAIL') ||
+      !BROWSER_OK_RE.test(rendered)
+    ) {
+      throw new Error(
+        `Chromium verification failed (rendered=${JSON.stringify(rendered)}):\n${res.stdout}\n${res.stderr}`,
+      )
     }
     console.log('ok    chromium: BROWSER_OK (ESM module + Web Crypto + monotonic + clock guard)')
   } finally {
