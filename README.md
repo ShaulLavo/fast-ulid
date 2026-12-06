@@ -19,13 +19,13 @@ npm install fast-ulid
 
 Historical measurements on Apple M1, Bun 1.3.10 ([source](https://github.com/ShaulLavo/fast-ulid-bench)):
 
-| Benchmark | fast-ulid | ulid | ulidx | crypto.randomUUID |
-|---|---|---|---|---|
-| Single ID (monotonic) | **57 ns** | 465 ns | 476 ns | 73 ns |
-| Single ID (non-monotonic) | **47 ns** | 872 ns | 894 ns | — |
-| Batch 1k (monotonic) | **84 µs** | 478 µs | 473 µs | 44 µs |
-| Batch 1k (non-monotonic) | **68 µs** | 902 µs | 897 µs | 44 µs |
-| Timestamp decode | **2.3 ns** | 284 ns | 306 ns | — |
+| Benchmark                 | fast-ulid  | ulid   | ulidx  | crypto.randomUUID |
+| ------------------------- | ---------- | ------ | ------ | ----------------- |
+| Single ID (monotonic)     | **57 ns**  | 465 ns | 476 ns | 73 ns             |
+| Single ID (non-monotonic) | **47 ns**  | 872 ns | 894 ns | —                 |
+| Batch 1k (monotonic)      | **84 µs**  | 478 µs | 473 µs | 44 µs             |
+| Batch 1k (non-monotonic)  | **68 µs**  | 902 µs | 897 µs | 44 µs             |
+| Timestamp decode          | **2.3 ns** | 284 ns | 306 ns | —                 |
 
 These measurements predate the stricter timestamp validation and overflow fixes.
 Rerun the benchmark before using these timings to compare this revision.
@@ -45,7 +45,7 @@ const id2 = ulid({ monotonic: true })
 const ms = timestamp(id)
 
 // Create an isolated generator (useful for Workers)
-const generate = createUlid()                    // non-monotonic
+const generate = createUlid() // non-monotonic
 const generateMono = createUlid({ monotonic: true }) // monotonic
 ```
 
@@ -96,18 +96,18 @@ length and first 10 characters, but does not validate the 16-character random su
 
 Implements the [ULID spec](https://github.com/ulid/spec). The test suites cover:
 
-| Requirement | |
-|---|---|
-| 26-char Crockford Base32 string | ✅ |
-| 48-bit ms timestamp (10 chars) | ✅ |
-| 80-bit cryptographic randomness (16 chars) | ✅ |
-| Monotonic: same-ms IDs increment by 1 | ✅ |
-| Overflow throws without blocking or wrapping on retry | ✅ |
-| Random-source failure and recovery | ✅ |
-| Decoder rejects malformed or oversized timestamp prefixes | ✅ |
-| Lexicographic sort = chronological sort | ✅ |
-| Clock rollback resilience | ✅ |
-| Encode/decode roundtrip | ✅ |
+| Requirement                                               |     |
+| --------------------------------------------------------- | --- |
+| 26-char Crockford Base32 string                           | ✅  |
+| 48-bit ms timestamp (10 chars)                            | ✅  |
+| 80-bit cryptographic randomness (16 chars)                | ✅  |
+| Monotonic: same-ms IDs increment by 1                     | ✅  |
+| Overflow throws without blocking or wrapping on retry     | ✅  |
+| Random-source failure and recovery                        | ✅  |
+| Decoder rejects malformed or oversized timestamp prefixes | ✅  |
+| Lexicographic sort = chronological sort                   | ✅  |
+| Clock rollback resilience                                 | ✅  |
+| Encode/decode roundtrip                                   | ✅  |
 
 ## Development checks
 
