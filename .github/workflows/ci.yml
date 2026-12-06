@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ShaulLavo/standards/actions/setup@086329a28064b8109a666a22d7678aa54fd9cd99 # v0.1.0
+      - uses: ShaulLavo/standards/actions/setup@0cc2521a79d6d7d4e754389f6c1f10e419f5177e # v0.1.1
         with:
           toolchains: bun node
       - run: bun install --frozen-lockfile

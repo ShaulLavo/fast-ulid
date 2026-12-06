@@ -5,7 +5,7 @@
     "": {
       "name": "fast-ulid",
       "devDependencies": {
-        "@shaulavo/standards": "0.1.0",
+        "@shaulavo/standards": "0.1.1",
         "@types/bun": "1.4.4",
         "typescript": "7.0.2",
       },
@@ -186,7 +186,7 @@
 
     "@publint/pack": ["@publint/pack@0.1.7", "", { "dependencies": { "tinyexec": "^1.3.0" } }, "sha512-4EDEmvxWtgsCnnVeBvtFIFZtUhPPt1+bA9JrSwU4Sa//6oKtzCSlGGXYJr44OD9aGISymbieJ4mCKHUygUDU+g=="],
 
-    "@shaulavo/standards": ["@shaulavo/standards@0.1.0", "", { "dependencies": { "@tsconfig/bun": "1.0.12", "@tsconfig/node24": "24.0.6", "jscpd": "5.4.2", "knip": "6.41.0", "oxc-parser": "0.160.0", "oxc-plugin-react-compiler": "0.2.0", "oxfmt": "0.70.0", "oxlint": "1.88.0", "publint": "0.3.25", "unknot": "0.1.2" }, "bin": { "standards": "dist/cli.js" } }, "sha512-uqvjg7j0kNoCJVL3b8H9eC69SvuttaOxOyy2qoRO9xh4M6L0bMGcKyPfeXOyjYCBqIsFJ7bJj6CFO538MNTFkQ=="],
+    "@shaulavo/standards": ["@shaulavo/standards@0.1.1", "", { "dependencies": { "@tsconfig/bun": "1.0.12", "@tsconfig/node24": "24.0.6", "jscpd": "5.4.2", "knip": "6.41.0", "oxc-parser": "0.160.0", "oxc-plugin-react-compiler": "0.2.0", "oxfmt": "0.70.0", "oxlint": "1.88.0", "publint": "0.3.25", "unknot": "0.1.2" }, "bin": { "standards": "dist/cli.js" } }, "sha512-OzHfWstvM0wu+8uOA46IwbG0qJJW14EuzcKn0zNSVnTIbcMp2yFB8SZvbWDfO7PmdhW4d9kTg2mDZBUqPTg2sw=="],
 
     "@tsconfig/bun": ["@tsconfig/bun@1.0.12", "", {}, "sha512-/7sosWfGyWpPtJGwQtTcq8piOWZF8Xjy57lx//8MGBdn5a03Q6qcDTcZ9Zo3Qv3Ui764mp1HZiMlL+RYU6WarA=="],
 
