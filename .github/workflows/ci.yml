@@ -8,6 +8,7 @@ on:
 permissions:
   contents: read
   pull-requests: write
+  id-token: write
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -15,7 +16,7 @@ concurrency:
 
 jobs:
   check:
-    uses: ShaulLavo/standards/.github/workflows/check.yml@12a6ababd887088f7fb1a623ab0124f24f0e050f # v0.2.0
+    uses: ShaulLavo/standards/.github/workflows/check.yml@1c52cbfbecf33e90dd31b40ebf8127eb1c366b70 # v0.2.5+1c52cbf
     with:
       toolchains: bun node
       codequality: true
