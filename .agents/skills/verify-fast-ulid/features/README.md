@@ -36,5 +36,5 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 ## Features
 
 - [Packed package install and metadata](./packed-install.md) covers tarball contents, `standards publint`, ESM resolution, and the full packed Node regression suite.
-- [ULID generation and monotonicity](./ulid-generation.md) covers default and monotonic `ulid()` / `createUlid()`, same-ms ordering, overflow errors, and Web Crypto pool limits.
+- [ULID generation and monotonicity](./ulid-generation.md) covers default and monotonic calls, `createUlid().batch(count)`, same-ms ordering, overflow errors, and Web Crypto pool limits.
 - [Timestamp decoding and validation](./timestamp-decoding.md) covers `timestamp()` roundtrips, case-insensitivity, 48-bit boundary checks, and malformed input rejection.

@@ -38,7 +38,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json --emitDeclarationOnly && bun build src/index.ts --target=browser --minify --outfile=dist/index.js",
     "test": "bun test",
     "bench": "node scripts/bench.ts",
     "prepublishOnly": "bun run build",

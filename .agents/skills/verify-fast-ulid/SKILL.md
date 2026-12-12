@@ -40,7 +40,7 @@ Expected healthy output:
 - `node --version` reports `v20` or later (Node 24+ is required to run `scripts/test-node.ts` directly via type-stripping).
 - `bun --version` reports `1.4.4`.
 - All three `dist/` artifacts exist and are non-empty.
-- `standards doctor` exits `0` and prints `standards doctor: 17 checks passed.`
+- `standards doctor` exits `0` and reports all checks passed.
 
 If Node, Bun, or `dist/` is missing, stop and report an honest blocked result naming the missing prerequisite and the exact command that failed.
 
@@ -48,7 +48,7 @@ If Node, Bun, or `dist/` is missing, stop and report an honest blocked result na
 
 Read [`features/README.md`](./features/README.md) first, then follow the matching feature file.
 
-For full automated packed-tarball verification (packs once with `--ignore-scripts`, runs `standards publint` on the tarball, installs the tarball into a fresh temp consumer, and runs all 20 Node regressions in `scripts/test-node.ts`):
+For full automated packed-tarball verification (packs once with `--ignore-scripts`, runs `standards publint` on the tarball, installs the tarball into a fresh temp consumer, and runs all Node regressions in `scripts/test-node.ts`):
 
 ```bash
 set -euo pipefail

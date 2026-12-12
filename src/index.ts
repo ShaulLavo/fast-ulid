@@ -1,30 +1,49 @@
-// fast-ulid — Fast ULID generator
-// - Monotonic mode: lexicographically increasing even within the same millisecond
-// - Non-monotonic mode (default): fresh random bytes every call, maximum throughput
-// - `createUlid()` provides isolated state for Worker threads
-// - Zero dependencies, works in Node, Bun, Deno, and browsers
+const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+const DIGIT_MASK = 31
+const PAIR_MASK = 1023
+const LOWERCASE_BIT = 0x20
+const INVALID = 0xff
+const FIRST_DIGIT_MAX = 7
+const TIME_LIMIT = 2 ** 48
+const TIME_CHARS = 10
+const ID_LENGTH = 26
+const MAX_BATCH_SIZE = 2 ** 32 - 1 // Maximum JavaScript array length
+const SEED_BYTES = 10
+const MONO_POOL_BYTES = 4090
+const RANDOM_POOL_BYTES = 16_380
+// Never equals any clock reading, even NaN. The first call must validate and seed.
+const UNSEEDED = Number.NaN
+const LOW_TWO_BITS = 3
+const LOW_FOUR_BITS = 15
+const LOW_SIX_BITS = 63
 
-const ENCODING = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
-const RANDOM_DIGITS = 16
-const RANDOM_BYTES = 10
-const MAX_DIGIT = 31
-const MAX_TIME = 281_474_976_710_655 // 2^48 - 1
+// The last digit has no successor, so its zero entry signals a carry.
+const SUCCESSOR = new Uint8Array(128)
+const DEC = new Uint8Array(128).fill(INVALID)
+const ENC = new Uint8Array(ALPHABET.length)
+for (let i = 0; i < ALPHABET.length; i++) {
+  const code = ALPHABET.charCodeAt(i)
+  if (i) SUCCESSOR[ENC[i - 1]!] = code
+  ENC[i] = code
+  DEC[code] = i
+  DEC[code | LOWERCASE_BIT] = i
+}
 
-// Packed 10-byte seeds (80 random bits each), well under Web Crypto's 65,536-byte limit.
-// Monotonic generators only consume a seed when the millisecond advances, so a 4 KiB pool suffices.
-const MONO_POOL_BYTES = 4090 // 409 seeds
-const NON_MONO_POOL_BYTES = 16_380 // 1,638 seeds
-
-const ENC = new Uint8Array(32)
-for (let i = 0; i < 32; i++) ENC[i] = ENCODING.charCodeAt(i)
+// Initialize through the byte view so word writes preserve digit order on either endian.
+const PAIRS = new Uint16Array(PAIR_MASK + 1)
+const pairBytes = new Uint8Array(PAIRS.buffer)
+for (let i = 0; i < PAIRS.length; i++) {
+  pairBytes[i * 2] = ENC[i >>> 5]!
+  pairBytes[i * 2 + 1] = ENC[i & DIGIT_MASK]!
+}
 
 interface BunLatin1Buffer extends Uint8Array {
   latin1Slice(start: number, end: number): string
 }
 
 interface BunBufferCtor {
-  new (...args: never[]): BunLatin1Buffer
-  from(buf: ArrayBuffer): BunLatin1Buffer
+  new (...args: never[]): Uint8Array
+  from(buf: ArrayBuffer): Uint8Array
   prototype?: { latin1Slice?: unknown }
 }
 
@@ -32,46 +51,31 @@ interface BunBufferCtor {
 // to a flat JSC string without TextDecoder or 26-arg String.fromCharCode overhead; on V8 (Node,
 // Deno, Chromium), unrolled String.fromCharCode wins.
 function detectBunBuffer(): BunBufferCtor | null {
-  const bun: unknown = Reflect.get(globalThis, 'Bun')
-  const buffer: unknown = Reflect.get(globalThis, 'Buffer')
+  const { Bun: bun, Buffer: buffer } = globalThis as { Bun?: unknown; Buffer?: BunBufferCtor }
   if (typeof bun !== 'object' || bun === null || typeof buffer !== 'function') return null
-  const bufferCtor = buffer as Partial<BunBufferCtor>
-  if (typeof bufferCtor.from !== 'function') return null
-  if (typeof bufferCtor.prototype?.latin1Slice !== 'function') return null
-  return bufferCtor as BunBufferCtor
+  if (typeof buffer.from !== 'function') return null
+  if (typeof buffer.prototype?.latin1Slice !== 'function') return null
+  return buffer
 }
 
 const BUN_BUFFER = detectBunBuffer()
-const BUN_PAIR16 = BUN_BUFFER !== null ? new Uint16Array(1024) : null
-if (BUN_PAIR16 !== null) {
-  const pairBytes = new Uint8Array(BUN_PAIR16.buffer)
-  for (let i = 0; i < 1024; i++) {
-    pairBytes[i * 2] = ENC[i >>> 5]!
-    pairBytes[i * 2 + 1] = ENC[i & MAX_DIGIT]!
-  }
+
+function writeTimestamp(out: Uint16Array, t: number): void {
+  const hi = Math.floor(t / 2 ** 30)
+  out[0] = PAIRS[hi >>> 10]!
+  out[1] = PAIRS[hi & PAIR_MASK]!
+  out[2] = PAIRS[(t >>> 20) & PAIR_MASK]!
+  out[3] = PAIRS[(t >>> 10) & PAIR_MASK]!
+  out[4] = PAIRS[t & PAIR_MASK]!
 }
 
-// ── Shared internal helpers ─────────────────────────────────────────
-
-function readTimestamp(): number {
-  const t = Date.now()
-  if (t < 0 || t > MAX_TIME || !Number.isInteger(t)) {
-    throw new RangeError('ULID timestamp must be an integer between 0 and 2^48 - 1')
-  }
-  return t
-}
-
-function writeTimestamp(out: Uint8Array, t: number): void {
-  out[0] = ENC[Math.floor(t / 35184372088832) & MAX_DIGIT]! // 2^45
-  out[1] = ENC[Math.floor(t / 1099511627776) & MAX_DIGIT]! // 2^40
-  out[2] = ENC[Math.floor(t / 34359738368) & MAX_DIGIT]! // 2^35
-  out[3] = ENC[Math.floor(t / 1073741824) & MAX_DIGIT]! // 2^30
-  out[4] = ENC[Math.floor(t / 33554432) & MAX_DIGIT]! // 2^25
-  out[5] = ENC[Math.floor(t / 1048576) & MAX_DIGIT]! // 2^20
-  out[6] = ENC[Math.floor(t / 32768) & MAX_DIGIT]! // 2^15
-  out[7] = ENC[Math.floor(t / 1024) & MAX_DIGIT]! // 2^10
-  out[8] = ENC[Math.floor(t / 32) & MAX_DIGIT]! // 2^5
-  out[9] = ENC[t & MAX_DIGIT]! // 2^0
+function increment(out: Uint8Array): void {
+  // Find a digit with room before changing anything. Overflow must persist on retry.
+  let i = ID_LENGTH - 1
+  while (i >= TIME_CHARS && !SUCCESSOR[out[i]!]) i--
+  if (i < TIME_CHARS) throw new RangeError('ULID random component overflow')
+  out[i] = SUCCESSOR[out[i]!]!
+  while (++i < ID_LENGTH) out[i] = ENC[0]!
 }
 
 function fromTimestampAndRandomChars(
@@ -123,8 +127,8 @@ function fromTimestampAndRandomChars(
   )
 }
 
-function decodeOut(out: Uint8Array): string {
-  if (BUN_BUFFER !== null) return (out as BunLatin1Buffer).latin1Slice(0, 26)
+function emit(out: Uint8Array): string {
+  if (BUN_BUFFER !== null) return (out as BunLatin1Buffer).latin1Slice(0, ID_LENGTH)
   return fromTimestampAndRandomChars(
     out,
     out[10]!,
@@ -146,250 +150,161 @@ function decodeOut(out: Uint8Array): string {
   )
 }
 
-/** Unpack 10 random bytes (80 bits) into 16 5-bit Crockford digits (0..31). */
-function unpackDigits(dst: Uint8Array, pool: Uint8Array, off: number): void {
-  for (let half = 0; half < 2; half++) {
-    const src = off + half * 5
-    const dstOff = half * 8
-    const b0 = pool[src]!
-    const b1 = pool[src + 1]!
-    const b2 = pool[src + 2]!
-    const b3 = pool[src + 3]!
-    const b4 = pool[src + 4]!
-    dst[dstOff] = b0 >>> 3
-    dst[dstOff + 1] = ((b0 & 7) << 2) | (b1 >>> 6)
-    dst[dstOff + 2] = (b1 >>> 1) & MAX_DIGIT
-    dst[dstOff + 3] = ((b1 & 1) << 4) | (b2 >>> 4)
-    dst[dstOff + 4] = ((b2 & 15) << 1) | (b3 >>> 7)
-    dst[dstOff + 5] = (b3 >>> 2) & MAX_DIGIT
-    dst[dstOff + 6] = ((b3 & 3) << 3) | (b4 >>> 5)
-    dst[dstOff + 7] = b4 & MAX_DIGIT
-  }
+function readTime(s: State): number {
+  const t = Date.now()
+  if (t === s.last) return t
+  if (!Number.isInteger(t) || t < 0 || t >= TIME_LIMIT)
+    throw new RangeError('ULID timestamp must be an integer between 0 and 2^48 - 1')
+  return t
 }
 
-// ── Monotonic generator ─────────────────────────────────────────────
-
-interface MonoState {
-  lastTimestamp: number
-  lastRandom: Uint8Array
+interface State {
+  direct: boolean
+  size: number
+  last: number
+  pos: number
   pool: Uint8Array<ArrayBuffer> | null
-  poolPos: number
+  view: DataView | null
   out: Uint8Array
+  pairs: Uint16Array
 }
 
-function monoSetRandom(s: MonoState): void {
-  if (s.poolPos >= MONO_POOL_BYTES) {
-    s.pool ??= new Uint8Array(MONO_POOL_BYTES)
-    crypto.getRandomValues(s.pool)
-    s.poolPos = 0
-  }
-  const off = s.poolPos
-  s.poolPos += RANDOM_BYTES
-  unpackDigits(s.lastRandom, s.pool!, off)
-  for (let i = 0; i < RANDOM_DIGITS; i++) {
-    s.out[10 + i] = ENC[s.lastRandom[i]!]!
-  }
-}
-
-function monoIncrement(s: MonoState): boolean {
-  for (let i = RANDOM_DIGITS - 1; i >= 0; i--) {
-    const v = s.lastRandom[i]!
-    if (v === MAX_DIGIT) continue
-    const next = v + 1
-    s.lastRandom[i] = next
-    s.out[10 + i] = ENC[next]!
-    // Clear carried digits only after finding room to increment.
-    // An exhausted suffix must remain exhausted on every retry.
-    for (let j = i + 1; j < RANDOM_DIGITS; j++) {
-      s.lastRandom[j] = 0
-      s.out[10 + j] = ENC[0]!
-    }
-    return true
-  }
-  return false
-}
-
-function createMonotonic(): () => string {
-  const s: MonoState = {
-    lastTimestamp: -1,
-    lastRandom: new Uint8Array(RANDOM_DIGITS),
+function createState(monotonic: boolean): State {
+  const size = monotonic ? MONO_POOL_BYTES : RANDOM_POOL_BYTES
+  const buf = new ArrayBuffer(ID_LENGTH)
+  const pairs = new Uint16Array(buf)
+  return {
+    pairs,
+    out: BUN_BUFFER ? BUN_BUFFER.from(buf) : new Uint8Array(buf),
+    direct: !monotonic && !BUN_BUFFER,
+    size,
+    pos: size,
+    last: UNSEEDED,
     pool: null,
-    poolPos: MONO_POOL_BYTES,
-    out: BUN_BUFFER !== null ? BUN_BUFFER.from(new ArrayBuffer(26)) : new Uint8Array(26),
-  }
-
-  return function monotonic(): string {
-    const now = readTimestamp()
-    const ts = now > s.lastTimestamp ? now : s.lastTimestamp
-
-    if (ts > s.lastTimestamp) {
-      // A failed refill must not commit the new timestamp.
-      monoSetRandom(s)
-      writeTimestamp(s.out, ts)
-      s.lastTimestamp = ts
-      return decodeOut(s.out)
-    }
-
-    if (monoIncrement(s)) {
-      return decodeOut(s.out)
-    }
-
-    throw new RangeError('ULID random component overflow')
+    view: null,
   }
 }
 
-// ── Non-monotonic generator ─────────────────────────────────────────
-
-let sharedBunOut: BunLatin1Buffer | null = null
-let sharedBunOut16: Uint16Array | null = null
-let sharedBunLastT = -1
-
-function writePairHalf(
-  out16: Uint16Array,
-  pair16: Uint16Array,
-  pool: Uint8Array,
-  src: number,
-  dst: number,
-): void {
+function writePairHalf(out16: Uint16Array, pool: Uint8Array, src: number, dst: number): void {
   const b0 = pool[src]!
   const b1 = pool[src + 1]!
   const b2 = pool[src + 2]!
   const b3 = pool[src + 3]!
   const b4 = pool[src + 4]!
-  out16[dst] = pair16[(b0 << 2) | (b1 >>> 6)]!
-  out16[dst + 1] = pair16[((b1 & 63) << 4) | (b2 >>> 4)]!
-  out16[dst + 2] = pair16[((b2 & 15) << 6) | (b3 >>> 2)]!
-  out16[dst + 3] = pair16[((b3 & 3) << 8) | b4]!
+  out16[dst] = PAIRS[(b0 << 2) | (b1 >>> 6)]!
+  out16[dst + 1] = PAIRS[((b1 & LOW_SIX_BITS) << 4) | (b2 >>> 4)]!
+  out16[dst + 2] = PAIRS[((b2 & LOW_FOUR_BITS) << 6) | (b3 >>> 2)]!
+  out16[dst + 3] = PAIRS[((b3 & LOW_TWO_BITS) << 8) | b4]!
 }
 
-function encodeNonMonoBun(
-  out: BunLatin1Buffer,
-  out16: Uint16Array,
-  pair16: Uint16Array,
-  pool: Uint8Array,
-  off: number,
-): string {
-  writePairHalf(out16, pair16, pool, off, 5)
-  writePairHalf(out16, pair16, pool, off + 5, 9)
-  return out.latin1Slice(0, 26)
+function writePairs(out: Uint8Array, pairs: Uint16Array, pool: Uint8Array, offset: number): string {
+  writePairHalf(pairs, pool, offset, 5)
+  writePairHalf(pairs, pool, offset + 5, 9)
+  return emit(out)
 }
 
-function createNonMonotonicBun(pair16: Uint16Array): () => string {
-  let pool: Uint8Array<ArrayBuffer> | null = null
-  let poolPos = NON_MONO_POOL_BYTES
-  sharedBunOut ??= BUN_BUFFER!.from(new ArrayBuffer(26))
-  sharedBunOut16 ??= new Uint16Array(sharedBunOut.buffer, 0, 13)
-  const out = sharedBunOut
-  const out16 = sharedBunOut16
-
-  return function nonMonotonicBun(): string {
-    const t = readTimestamp()
-    if (poolPos >= NON_MONO_POOL_BYTES) {
-      pool ??= new Uint8Array(NON_MONO_POOL_BYTES)
-      crypto.getRandomValues(pool)
-      poolPos = 0
-    }
-    if (t !== sharedBunLastT) {
-      sharedBunLastT = t
-      writeTimestamp(out, t)
-    }
-    const off = poolPos
-    poolPos += RANDOM_BYTES
-    return encodeNonMonoBun(out, out16, pair16, pool!, off)
+function orderedNext(s: State, t: number): string {
+  if (t <= s.last) {
+    increment(s.out)
+    return emit(s.out)
   }
+  return randomNext(s, t)
 }
 
-function encodeNonMonoChars(out: Uint8Array, pool: Uint8Array, off: number): string {
-  const b0 = pool[off]!
-  const b1 = pool[off + 1]!
-  const b2 = pool[off + 2]!
-  const b3 = pool[off + 3]!
-  const b4 = pool[off + 4]!
-  const b5 = pool[off + 5]!
-  const b6 = pool[off + 6]!
-  const b7 = pool[off + 7]!
-  const b8 = pool[off + 8]!
-  const b9 = pool[off + 9]!
-  return fromTimestampAndRandomChars(
-    out,
-    ENC[b0 >>> 3]!,
-    ENC[((b0 & 7) << 2) | (b1 >>> 6)]!,
-    ENC[(b1 >>> 1) & MAX_DIGIT]!,
-    ENC[((b1 & 1) << 4) | (b2 >>> 4)]!,
-    ENC[((b2 & 15) << 1) | (b3 >>> 7)]!,
-    ENC[(b3 >>> 2) & MAX_DIGIT]!,
-    ENC[((b3 & 3) << 3) | (b4 >>> 5)]!,
-    ENC[b4 & MAX_DIGIT]!,
-    ENC[b5 >>> 3]!,
-    ENC[((b5 & 7) << 2) | (b6 >>> 6)]!,
-    ENC[(b6 >>> 1) & MAX_DIGIT]!,
-    ENC[((b6 & 1) << 4) | (b7 >>> 4)]!,
-    ENC[((b7 & 15) << 1) | (b8 >>> 7)]!,
-    ENC[(b8 >>> 2) & MAX_DIGIT]!,
-    ENC[((b8 & 3) << 3) | (b9 >>> 5)]!,
-    ENC[b9 & MAX_DIGIT]!,
+function refill(s: State): void {
+  if (!s.pool) {
+    s.pool = new Uint8Array(s.size)
+    if (s.direct) s.view = new DataView(s.pool.buffer)
+  }
+  crypto.getRandomValues(s.pool)
+  s.pos = 0
+}
+
+function randomNext(s: State, t: number): string {
+  // A failed refill leaves both the committed time and the counter intact.
+  if (s.pos === s.size) refill(s)
+  if (t !== s.last) {
+    writeTimestamp(s.pairs, t)
+    s.last = t
+  }
+  const offset = s.pos
+  s.pos += SEED_BYTES
+  if (!s.view) return writePairs(s.out, s.pairs, s.pool!, offset)
+
+  // Signed loads keep both words in the 32-bit path. Unsigned shifts below
+  // recover all the bits, including the sign bit of each word.
+  const view = s.view
+  return emitRandom(
+    s.out,
+    view.getInt32(offset),
+    view.getInt32(offset + 4),
+    view.getUint16(offset + 8),
   )
 }
 
-function createNonMonotonic(): () => string {
-  if (BUN_PAIR16 !== null) return createNonMonotonicBun(BUN_PAIR16)
-
-  let pool: Uint8Array<ArrayBuffer> | null = null
-  let poolPos = NON_MONO_POOL_BYTES
-  let lastT = -1
-  const out = new Uint8Array(26)
-
-  return function nonMonotonic(): string {
-    const t = readTimestamp()
-    if (poolPos >= NON_MONO_POOL_BYTES) {
-      pool ??= new Uint8Array(NON_MONO_POOL_BYTES)
-      crypto.getRandomValues(pool)
-      poolPos = 0
-    }
-
-    if (t !== lastT) {
-      lastT = t
-      writeTimestamp(out, t)
-    }
-
-    const off = poolPos
-    poolPos += RANDOM_BYTES
-    return encodeNonMonoChars(out, pool!, off)
-  }
+// V8 can build a flat string directly without storing the random suffix.
+function emitRandom(b: Uint8Array, hi: number, mid: number, lo: number): string {
+  return fromTimestampAndRandomChars(
+    b,
+    ENC[hi >>> 27]!,
+    ENC[(hi >>> 22) & DIGIT_MASK]!,
+    ENC[(hi >>> 17) & DIGIT_MASK]!,
+    ENC[(hi >>> 12) & DIGIT_MASK]!,
+    ENC[(hi >>> 7) & DIGIT_MASK]!,
+    ENC[(hi >>> 2) & DIGIT_MASK]!,
+    ENC[((hi & LOW_TWO_BITS) << 3) | (mid >>> 29)]!,
+    ENC[(mid >>> 24) & DIGIT_MASK]!,
+    ENC[(mid >>> 19) & DIGIT_MASK]!,
+    ENC[(mid >>> 14) & DIGIT_MASK]!,
+    ENC[(mid >>> 9) & DIGIT_MASK]!,
+    ENC[(mid >>> 4) & DIGIT_MASK]!,
+    ENC[((mid & LOW_FOUR_BITS) << 1) | (lo >>> 15)]!,
+    ENC[(lo >>> 10) & DIGIT_MASK]!,
+    ENC[(lo >>> 5) & DIGIT_MASK]!,
+    ENC[lo & DIGIT_MASK]!,
+  )
 }
-
-// ── Public API ──────────────────────────────────────────────────────
 
 export interface UlidOptions {
   monotonic?: boolean
 }
 
+export interface UlidGenerator {
+  (): string
+  /** Generate an array of IDs with one clock read, sharing the single-call sequence. */
+  batch(count: number): string[]
+}
+
 /** Create an isolated ULID generator. Non-monotonic by default. */
-export function createUlid(opts?: UlidOptions): () => string {
-  return opts?.monotonic ? createMonotonic() : createNonMonotonic()
-}
+export function createUlid(opts?: UlidOptions): UlidGenerator {
+  const monotonic = !!opts?.monotonic
+  const state = createState(monotonic)
 
-let _shared: (() => string) | undefined
-let _sharedMono: (() => string) | undefined
-
-/** Generate a ULID. Non-monotonic by default. Pass `{ monotonic: true }` for same-ms ordering. */
-export function ulid(opts?: UlidOptions): string {
-  if (opts?.monotonic) {
-    _sharedMono ??= createMonotonic()
-    return _sharedMono()
+  // Separate call sites let the JIT inline the selected generator.
+  const generate = monotonic
+    ? () => orderedNext(state, readTime(state))
+    : () => randomNext(state, readTime(state))
+  function batch(count: number): string[] {
+    if (!Number.isInteger(count) || count < 0 || count > MAX_BATCH_SIZE)
+      throw new RangeError('Invalid batch size')
+    const result: string[] = []
+    if (!count) return result
+    const t = readTime(state)
+    const next = monotonic ? orderedNext : randomNext
+    result.length = count
+    for (let i = 0; i < count; i++) result[i] = next(state, t)
+    return result
   }
-  _shared ??= createNonMonotonic()
-  return _shared()
+  return Object.assign(generate, { batch })
 }
 
-// ── Timestamp decoder ───────────────────────────────────────────────
+let shared: UlidGenerator | undefined
+let ordered: UlidGenerator | undefined
 
-const DEC = new Uint8Array(128).fill(0xff)
-for (let i = 0; i < 32; i++) {
-  DEC[ENCODING.charCodeAt(i)] = i
-  // Also map lowercase letters (charCode | 0x20 gives lowercase)
-  const lower = ENCODING.charCodeAt(i) | 0x20
-  if (lower !== ENCODING.charCodeAt(i)) DEC[lower] = i
+/** Generate a ULID. Pass `{ monotonic: true }` for same-ms ordering. */
+export function ulid(opts?: UlidOptions): string {
+  if (opts?.monotonic) return (ordered ??= createUlid({ monotonic: true }))()
+  return (shared ??= createUlid())()
 }
 
 /**
@@ -398,32 +313,24 @@ for (let i = 0; i < 32; i++) {
  * prefix, but does not validate the random suffix.
  */
 export function timestamp(id: string): number {
-  if (typeof id !== 'string' || id.length !== 26) throw new Error('Invalid ULID')
+  if (typeof id !== 'string' || id.length !== ID_LENGTH) throw new Error('Invalid ULID')
 
-  const d0 = DEC[id.charCodeAt(0)] ?? 0xff
-  const d1 = DEC[id.charCodeAt(1)] ?? 0xff
-  const d2 = DEC[id.charCodeAt(2)] ?? 0xff
-  const d3 = DEC[id.charCodeAt(3)] ?? 0xff
-  const d4 = DEC[id.charCodeAt(4)] ?? 0xff
-  const d5 = DEC[id.charCodeAt(5)] ?? 0xff
-  const d6 = DEC[id.charCodeAt(6)] ?? 0xff
-  const d7 = DEC[id.charCodeAt(7)] ?? 0xff
-  const d8 = DEC[id.charCodeAt(8)] ?? 0xff
-  const d9 = DEC[id.charCodeAt(9)] ?? 0xff
+  const d0 = DEC[id.charCodeAt(0)] ?? INVALID
+  const d1 = DEC[id.charCodeAt(1)] ?? INVALID
+  const d2 = DEC[id.charCodeAt(2)] ?? INVALID
+  const d3 = DEC[id.charCodeAt(3)] ?? INVALID
+  const d4 = DEC[id.charCodeAt(4)] ?? INVALID
+  const d5 = DEC[id.charCodeAt(5)] ?? INVALID
+  const d6 = DEC[id.charCodeAt(6)] ?? INVALID
+  const d7 = DEC[id.charCodeAt(7)] ?? INVALID
+  const d8 = DEC[id.charCodeAt(8)] ?? INVALID
+  const d9 = DEC[id.charCodeAt(9)] ?? INVALID
 
-  if (d0 > 7 || (d0 | d1 | d2 | d3 | d4 | d5 | d6 | d7 | d8 | d9) === 0xff)
+  if (d0 > FIRST_DIGIT_MAX || (d0 | d1 | d2 | d3 | d4 | d5 | d6 | d7 | d8 | d9) === INVALID)
     throw new Error('Invalid ULID')
 
   return (
-    d0 * 35184372088832 + // 2^45
-    d1 * 1099511627776 + // 2^40
-    d2 * 34359738368 + // 2^35
-    d3 * 1073741824 + // 2^30
-    d4 * 33554432 + // 2^25
-    d5 * 1048576 + // 2^20
-    d6 * 32768 + // 2^15
-    d7 * 1024 + // 2^10
-    d8 * 32 + // 2^5
-    d9 // 2^0
+    ((d0 << 15) | (d1 << 10) | (d2 << 5) | d3) * 2 ** 30 +
+    ((d4 << 25) | (d5 << 20) | (d6 << 15) | (d7 << 10) | (d8 << 5) | d9)
   )
 }
