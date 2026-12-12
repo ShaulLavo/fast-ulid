@@ -10,7 +10,10 @@ on every monotonic reseed.
 
 Each factory owns its clock state, output and lazy Web Crypto pool. Encode
 the timestamp and random suffix in pairs. Keep the encoded suffix as the
-monotonic counter and use the decoder's alphabet mapping for carries.
+monotonic counter. Derive a successor table from the alphabet so an
+increment needs one lookup. Choose the single-call generator at factory
+creation. Validate each new clock reading and reuse the validation when
+the clock matches the last committed time.
 On V8, read a default seed in three chunks and pass the digits directly to
 String.fromCharCode. This avoids writing and reloading the suffix. Remove
 the separate monotonic digit array, seed unpacker and shared Bun scratch

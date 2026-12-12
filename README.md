@@ -1,6 +1,6 @@
 # fast-ulid
 
-Generate sortable 26-character [ULIDs](https://github.com/ulid/spec) with Web Crypto and zero dependencies.
+Generate sortable ULIDs with Web Crypto and zero dependencies on Node.js 20+, Bun, Deno and modern browsers.
 
 ```sh
 npm install fast-ulid
@@ -10,18 +10,21 @@ npm install fast-ulid
 import { createUlid, timestamp, ulid } from 'fast-ulid'
 
 const ms = timestamp(ulid())
-
 const generate = createUlid()
-const ids = generate.batch(256) // one clock read, fresh randomness per ID
-
-const ordered = createUlid({ monotonic: true })
-const first = ordered()
-const next = ordered.batch(10) // continues the same sequence
+const ids = generate.batch(256) // one timestamp, fresh randomness per ID
 ```
 
-Reuse a factory for an independent sequence or call `ulid({ monotonic: true })` for shared ordering.
+Use `createUlid({ monotonic: true })` for ordered IDs across single calls and batches.
 
-ES modules for Node.js 20+, Bun, Deno and modern browsers.
+## Speed
 
-[API and error handling](https://github.com/ShaulLavo/fast-ulid/blob/main/docs/api.md) ·
-[Benchmarks and checks](https://github.com/ShaulLavo/fast-ulid/blob/main/docs/performance.md) · MIT
+Median nanoseconds per ID in default mode on Linux x64. Lower is faster.
+
+| Runtime | Single call | Batch of 256 |
+| ------- | ----------: | -----------: |
+| Node 26 |        53.1 |         30.2 |
+| Bun 1.4 |        39.8 |         26.3 |
+| Deno 2  |        50.1 |         30.3 |
+
+[API](https://github.com/ShaulLavo/fast-ulid/blob/main/docs/api.md) ·
+[Benchmarks and tradeoffs](https://github.com/ShaulLavo/fast-ulid/blob/main/docs/performance.md)

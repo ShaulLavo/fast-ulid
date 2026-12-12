@@ -11,15 +11,19 @@ const MAX_BATCH_SIZE = 2 ** 32 - 1 // Maximum JavaScript array length
 const SEED_BYTES = 10
 const MONO_POOL_BYTES = 4090
 const RANDOM_POOL_BYTES = 16_380
-const UNSEEDED = -1
+// Never equals any clock reading, even NaN. The first call must validate and seed.
+const UNSEEDED = Number.NaN
 const LOW_TWO_BITS = 3
 const LOW_FOUR_BITS = 15
 const LOW_SIX_BITS = 63
 
+// The last digit has no successor, so its zero entry signals a carry.
+const SUCCESSOR = new Uint8Array(128)
 const DEC = new Uint8Array(128).fill(INVALID)
 const ENC = new Uint8Array(ALPHABET.length)
 for (let i = 0; i < ALPHABET.length; i++) {
   const code = ALPHABET.charCodeAt(i)
+  if (i) SUCCESSOR[ENC[i - 1]!] = code
   ENC[i] = code
   DEC[code] = i
   DEC[code | LOWERCASE_BIT] = i
@@ -38,8 +42,8 @@ interface BunLatin1Buffer extends Uint8Array {
 }
 
 interface BunBufferCtor {
-  new (...args: never[]): BunLatin1Buffer
-  from(buf: ArrayBuffer): BunLatin1Buffer
+  new (...args: never[]): Uint8Array
+  from(buf: ArrayBuffer): Uint8Array
   prototype?: { latin1Slice?: unknown }
 }
 
@@ -47,13 +51,11 @@ interface BunBufferCtor {
 // to a flat JSC string without TextDecoder or 26-arg String.fromCharCode overhead; on V8 (Node,
 // Deno, Chromium), unrolled String.fromCharCode wins.
 function detectBunBuffer(): BunBufferCtor | null {
-  const bun: unknown = Reflect.get(globalThis, 'Bun')
-  const buffer: unknown = Reflect.get(globalThis, 'Buffer')
+  const { Bun: bun, Buffer: buffer } = globalThis as { Bun?: unknown; Buffer?: BunBufferCtor }
   if (typeof bun !== 'object' || bun === null || typeof buffer !== 'function') return null
-  const bufferCtor = buffer as Partial<BunBufferCtor>
-  if (typeof bufferCtor.from !== 'function') return null
-  if (typeof bufferCtor.prototype?.latin1Slice !== 'function') return null
-  return bufferCtor as BunBufferCtor
+  if (typeof buffer.from !== 'function') return null
+  if (typeof buffer.prototype?.latin1Slice !== 'function') return null
+  return buffer
 }
 
 const BUN_BUFFER = detectBunBuffer()
@@ -70,9 +72,9 @@ function writeTimestamp(out: Uint16Array, t: number): void {
 function increment(out: Uint8Array): void {
   // Find a digit with room before changing anything. Overflow must persist on retry.
   let i = ID_LENGTH - 1
-  while (i >= TIME_CHARS && out[i] === ENC[DIGIT_MASK]) i--
+  while (i >= TIME_CHARS && !SUCCESSOR[out[i]!]) i--
   if (i < TIME_CHARS) throw new RangeError('ULID random component overflow')
-  out[i] = ENC[DEC[out[i]!]! + 1]!
+  out[i] = SUCCESSOR[out[i]!]!
   while (++i < ID_LENGTH) out[i] = ENC[0]!
 }
 
@@ -148,36 +150,38 @@ function emit(out: Uint8Array): string {
   )
 }
 
-function readTime(): number {
+function readTime(s: State): number {
   const t = Date.now()
+  if (t === s.last) return t
   if (!Number.isInteger(t) || t < 0 || t >= TIME_LIMIT)
     throw new RangeError('ULID timestamp must be an integer between 0 and 2^48 - 1')
   return t
 }
 
 interface State {
-  monotonic: boolean
+  direct: boolean
   size: number
   last: number
   pos: number
-  pool: Uint8Array<ArrayBuffer>
+  pool: Uint8Array<ArrayBuffer> | null
   view: DataView | null
   out: Uint8Array
   pairs: Uint16Array
 }
 
 function createState(monotonic: boolean): State {
-  const pool = new Uint8Array(monotonic ? MONO_POOL_BYTES : RANDOM_POOL_BYTES)
-  const pairs = new Uint16Array(ID_LENGTH / 2)
+  const size = monotonic ? MONO_POOL_BYTES : RANDOM_POOL_BYTES
+  const buf = new ArrayBuffer(ID_LENGTH)
+  const pairs = new Uint16Array(buf)
   return {
     pairs,
-    out: BUN_BUFFER ? BUN_BUFFER.from(pairs.buffer) : new Uint8Array(pairs.buffer),
-    monotonic,
-    size: pool.length,
-    pos: pool.length,
+    out: BUN_BUFFER ? BUN_BUFFER.from(buf) : new Uint8Array(buf),
+    direct: !monotonic && !BUN_BUFFER,
+    size,
+    pos: size,
     last: UNSEEDED,
-    pool,
-    view: BUN_BUFFER || monotonic ? null : new DataView(pool.buffer),
+    pool: null,
+    view: null,
   }
 }
 
@@ -193,31 +197,43 @@ function writePairHalf(out16: Uint16Array, pool: Uint8Array, src: number, dst: n
   out16[dst + 3] = PAIRS[((b3 & LOW_TWO_BITS) << 8) | b4]!
 }
 
-function next(s: State, t: number): string {
-  if (s.monotonic && t <= s.last) {
+function writePairs(out: Uint8Array, pairs: Uint16Array, pool: Uint8Array, offset: number): string {
+  writePairHalf(pairs, pool, offset, 5)
+  writePairHalf(pairs, pool, offset + 5, 9)
+  return emit(out)
+}
+
+function orderedNext(s: State, t: number): string {
+  if (t <= s.last) {
     increment(s.out)
     return emit(s.out)
   }
-  // A failed refill leaves both the committed time and the counter intact.
-  if (s.pos === s.size) {
-    crypto.getRandomValues(s.pool)
-    s.pos = 0
+  return randomNext(s, t)
+}
+
+function refill(s: State): void {
+  if (!s.pool) {
+    s.pool = new Uint8Array(s.size)
+    if (s.direct) s.view = new DataView(s.pool.buffer)
   }
+  crypto.getRandomValues(s.pool)
+  s.pos = 0
+}
+
+function randomNext(s: State, t: number): string {
+  // A failed refill leaves both the committed time and the counter intact.
+  if (s.pos === s.size) refill(s)
   if (t !== s.last) {
     writeTimestamp(s.pairs, t)
     s.last = t
   }
   const offset = s.pos
   s.pos += SEED_BYTES
-  if (BUN_BUFFER || s.monotonic) {
-    writePairHalf(s.pairs, s.pool, offset, 5)
-    writePairHalf(s.pairs, s.pool, offset + 5, 9)
-    return emit(s.out)
-  }
+  if (!s.view) return writePairs(s.out, s.pairs, s.pool!, offset)
 
   // Signed loads keep both words in the 32-bit path. Unsigned shifts below
   // recover all the bits, including the sign bit of each word.
-  const view = s.view!
+  const view = s.view
   return emitRandom(
     s.out,
     view.getInt32(offset),
@@ -262,25 +278,24 @@ export interface UlidGenerator {
 /** Create an isolated ULID generator. Non-monotonic by default. */
 export function createUlid(opts?: UlidOptions): UlidGenerator {
   const monotonic = !!opts?.monotonic
-  let state: State | undefined
+  const state = createState(monotonic)
 
-  function generate(): string {
-    const t = readTime()
-    state ??= createState(monotonic)
-    return next(state, t)
-  }
-  generate.batch = (count: number): string[] => {
+  // Separate call sites let the JIT inline the selected generator.
+  const generate = monotonic
+    ? () => orderedNext(state, readTime(state))
+    : () => randomNext(state, readTime(state))
+  function batch(count: number): string[] {
     if (!Number.isInteger(count) || count < 0 || count > MAX_BATCH_SIZE)
       throw new RangeError('Invalid batch size')
     const result: string[] = []
     if (!count) return result
-    const t = readTime()
+    const t = readTime(state)
+    const next = monotonic ? orderedNext : randomNext
     result.length = count
-    state ??= createState(monotonic)
     for (let i = 0; i < count; i++) result[i] = next(state, t)
     return result
   }
-  return generate
+  return Object.assign(generate, { batch })
 }
 
 let shared: UlidGenerator | undefined
