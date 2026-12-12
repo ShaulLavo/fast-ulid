@@ -267,3 +267,47 @@ describe('clock validation and lazy pools', () => {
     }
   })
 })
+
+describe('generator batches', () => {
+  it('rejects invalid counts and skips the clock and entropy for empty batches', () => {
+    const gen = createUlid()
+    const unexpected = (): never => {
+      throw new Error('Unexpected clock read')
+    }
+    for (const count of [-1, 0.5, Number.NaN, Infinity, 2 ** 32]) {
+      expect(() => withMockNow(unexpected, () => gen.batch(count))).toThrow(RangeError)
+    }
+    const empty = (): string[] => withMockNow(unexpected, () => gen.batch(0))
+    expect(withBrowserCryptoLimit(() => expect(empty()).toEqual([]))).toBe(0)
+  })
+
+  it('uses one clock reading across pool refills and samples again for the next call', () => {
+    let time = 0
+    const gen = createUlid()
+    withMockNow(
+      () => time++,
+      () => {
+        const ids = gen.batch(4096)
+        expect(new Set(ids).size).toBe(4096)
+        expect(ids.every((id) => timestamp(id) === 0)).toBe(true)
+        expect(timestamp(gen())).toBe(1)
+      },
+    )
+  })
+
+  it('continues the monotonic sequence across single and batch calls during rollback', () => {
+    let time = 100
+    const gen = createUlid({ monotonic: true })
+    withMockNow(
+      () => time--,
+      () => {
+        const first = gen()
+        const ids = gen.batch(128)
+        expect(ids.length).toBe(128)
+        expect(first < ids[0]!).toBe(true)
+        expect(ids.every((id, i) => i === 0 || id > ids[i - 1]!)).toBe(true)
+        expect(gen() > ids.at(-1)!).toBe(true)
+      },
+    )
+  })
+})

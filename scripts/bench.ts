@@ -4,9 +4,14 @@ import { dirname, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
+interface Generator {
+  (): string
+  batch?: (count: number) => string[]
+}
+
 interface UlidModule {
   readonly ulid: (opts?: { monotonic?: boolean }) => string
-  readonly createUlid: (opts?: { monotonic?: boolean }) => () => string
+  readonly createUlid: (opts?: { monotonic?: boolean }) => Generator
   readonly timestamp: (id: string) => number
 }
 
@@ -131,12 +136,47 @@ function measureGeneration(mod: UlidModule): Timing[] {
   }
 }
 
+const BATCH_SIZE = 256
+
+function singles(gen: Generator, count: number): string[] {
+  const result: string[] = []
+  result.length = count
+  for (let i = 0; i < count; i++) result[i] = gen()
+  return result
+}
+
+function timeArrays(label: string, make: (count: number) => string[]): Timing {
+  const batches = Math.ceil(COUNT / BATCH_SIZE)
+  function run(count: number): void {
+    let sum = 0
+    for (let i = 0; i < count; i++) {
+      const ids = make(BATCH_SIZE)
+      for (const id of ids) sum += id.charCodeAt(25)
+    }
+    sink ^= sum
+  }
+  run(Math.ceil(WARMUP / BATCH_SIZE))
+  return measureRounds(label, () => run(batches), batches * BATCH_SIZE)
+}
+
+function measureArrays(mod: UlidModule): Timing[] {
+  const rows: Timing[] = []
+  for (const monotonic of [false, true]) {
+    const gen = mod.createUlid({ monotonic })
+    const label = (monotonic ? 'monotonic' : 'non-monotonic') + ' / array-' + BATCH_SIZE
+    rows.push(timeArrays(label + ' / singles', (n) => singles(gen, n)))
+    if (gen.batch) rows.push(timeArrays(label + ' / batch', gen.batch))
+  }
+  return rows
+}
+
 function measureTimestamp(mod: UlidModule): Timing {
-  const sample = mod.ulid()
+  // Rotate inputs so a JIT cannot hoist a constant decode out of the loop.
+  const samples = Array.from({ length: RETAIN_SIZE }, () => mod.ulid())
   const decodeOps = COUNT * 5
   const run = (): void => {
     let sum = 0
-    for (let i = 0; i < decodeOps; i++) sum += mod.timestamp(sample)
+    for (let i = 0; i < decodeOps; i++) sum += mod.timestamp(samples[i & (RETAIN_SIZE - 1)]!)
     sink ^= sum
   }
   run()
@@ -211,7 +251,7 @@ async function main(): Promise<void> {
   console.log(`CPU: ${cpuModel} | ${process.platform}/${process.arch}`)
   console.log(`Config: warmup=${WARMUP}, ops=${COUNT}, rounds=${ROUNDS}\n`)
 
-  const timings = measureGeneration(mod).concat([measureTimestamp(mod)])
+  const timings = measureGeneration(mod).concat(measureTimestamp(mod), measureArrays(mod))
   for (const row of timings) {
     const med = row.medianNs.toFixed(1).padStart(6)
     const min = row.minNs.toFixed(1).padStart(6)

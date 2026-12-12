@@ -421,6 +421,44 @@ describe('packed package regressions', { concurrency: false }, () => {
     )
   })
 
+  it('resumes at a failed batch refill without reusing a seed', () => {
+    let fills = 0
+    withEnvironment(
+      () => NOW,
+      (array) => {
+        if (++fills === 2) throw new Error('Entropy unavailable')
+        return fillUniformDigit(array, fills)
+      },
+      () => {
+        const gen = createUlid()
+        assert.throws(() => gen.batch(seedsPerPool(false) + 1), /Entropy unavailable/)
+        assert.equal(gen().slice(10), '3'.repeat(16))
+        assert.equal(fills, 3)
+      },
+    )
+  })
+
+  it('shares monotonic carries and overflow between batches and single calls', () => {
+    let now = NOW
+    const seed = (1n << 80n) - 4n
+    withEnvironment(
+      () => now,
+      (array) => repeatSeed(array, pack80Bits(seed)),
+      () => {
+        const gen = createUlid({ monotonic: true })
+        const first = gen()
+        now--
+        const [second, third] = gen.batch(2)
+        assert.equal(second, first.slice(0, 10) + encode80Bits(seed + 1n))
+        assert.equal(third, first.slice(0, 10) + encode80Bits(seed + 2n))
+        assert.throws(() => gen.batch(2), OVERFLOW)
+        assert.throws(gen, OVERFLOW)
+        now = NOW + 1
+        assert.equal(timestamp(gen.batch(1)[0]!), now)
+      },
+    )
+  })
+
   it('propagates carries of every length without changing the timestamp', () => {
     for (let carry = 0; carry < 16; carry++) {
       const trailingOnes = (1n << BigInt(carry * 5)) - 1n
