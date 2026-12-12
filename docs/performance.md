@@ -78,7 +78,37 @@ This forces every call to encode the timestamp and consume a fresh seed.
 | JSON, default                  | 67.4 → 59.3 | 54.9 → 53.9 | 64.1 → 58.7 |
 | JSON, monotonic                | 80.7 → 72.3 | 66.3 → 57.9 | 72.9 → 70.0 |
 
-## Method
+## Desktop browsers
+
+The browser test used a real clock on an Apple M1 running macOS 27.2.1
+on AC power. Each cell shows nanoseconds per ID. Single calls and loops
+show previous → current. The percentage compares a batch with the previous
+loop building the same array of 256 IDs.
+
+| Browser     | Mode      | Single call |  Array loop | Batch | Throughput gain |
+| ----------- | --------- | ----------: | ----------: | ----: | --------------: |
+| Chrome 158  | Default   | 61.5 → 57.6 | 68.4 → 59.1 |  38.2 |             79% |
+| Chrome 158  | Monotonic | 62.8 → 61.1 | 66.1 → 62.7 |  35.9 |             84% |
+| Firefox 162 | Default   |   100 → 104 |   113 → 108 |    70 |             61% |
+| Firefox 162 | Monotonic |     86 → 90 |     92 → 94 |    58 |             59% |
+| Safari 27.2 | Default   |     73 → 76 |     76 → 78 |    57 |             33% |
+| Safari 27.2 | Monotonic |     67 → 69 |     70 → 68 |    52 |             35% |
+
+Chrome and Firefox ran headless. Safari ran in a background window.
+Each browser loaded the two ESM builds from localhost on separate page
+loads. The test used the real-clock and array workloads from
+`scripts/bench.ts` with 100,000 warmup calls and seven rounds of one million
+IDs per build, rounding array runs up to a whole number of batches. Longer
+rounds reduced the effect of coarse browser timers. Results are the median
+of three runs per build. The page checked timestamp decoding and batch
+ordering outside the timed loops.
+
+Compare builds within each browser. Timer precision, foreground activity
+and engine warmup can shift these results by a few nanoseconds. In the
+longer runs Firefox and Safari took 2–4 ns more per individual call, while
+all three browsers generated arrays faster with `batch()`.
+
+## Linux benchmark method
 
 The baseline is commit `7632db4`. To compare another build, pass its
 absolute JavaScript path after `scripts/bench.ts`. Each result is the
@@ -100,6 +130,6 @@ checks that the runtime tracks typed arrays before reporting deltas.
 ## Distribution
 
 The ESM file went from 11,548 to 3,318 bytes, or 3,392 to 1,557 bytes
-gzipped. The npm tarball went from 8,012 to 4,114 bytes. The build minifies
+gzipped. The npm tarball went from 8,012 to 4,177 bytes. The build minifies
 the ESM file. Detailed documentation moved from the packaged README to
 this directory. Bundlers that already minify code will see a smaller saving.
